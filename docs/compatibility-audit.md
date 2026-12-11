@@ -24,6 +24,19 @@ The sandbox is not the target machine. External PID attachment must be tested on
 | Rust toolchain need | Only if the compiler path requires it | Decide after the sample format is defined (Day 9) |
 | Git remote and branch state | Two commits exist per the brief, not visible here | `git log --oneline -5`, `git remote -v`, `git branch` |
 
+## Windows machine check results (run on the development machine)
+
+| Check | Command | Result |
+|---|---|---|
+| Installed Python launchers | `py -0p` | Python 3.13 (`C:\Program Files\Python313\python.exe`, default) and Python 3.11 (`C:\Users\SUMIT\AppData\Local\Programs\Python\Python311\python.exe`) |
+| Python 3.15 (first attempt) | `py -3.15 --version` | Not found: "No suitable Python runtime found" |
+| Python 3.15 install | `py install 3.15` | Installed Python 3.15.3 at `C:\Users\SUMIT\AppData\Local\Python\pythoncore-3.15-64\python.exe` |
+| Python 3.15 runs | `py -3.15 --version` | `Python 3.15.3` (tags/v3.15.3, MSC v.1952, 64-bit AMD64) |
+| `sys.monitoring` present | `py -3.15 -c "import sys; print(hasattr(sys, 'monitoring'))"` | `True` |
+| Tachyon module in stdlib | Search `Lib` for `*tachyon*` | Only `Lib\profiling\sampling\_assets\tachyon-logo.png` found. No Tachyon Python module found by name. |
+
+Conclusion so far: Python 3.15.3 is installed and `sys.monitoring` is available. The Tachyon profiler API is not yet confirmed. The search found a logo asset under `profiling\sampling`, which suggests a sampling package exists there, but a logo is not evidence of the API. Source-level evidence (checked in the 3.15.3 install): `profiling.sampling` imports cleanly and has a CLI with `run`, `attach <pid>`, `dump <pid>`, and `replay` commands (`py -3.15 -m profiling.sampling --help`). `sample.py` attaches through `_remote_debugging.RemoteUnwinder(pid)` and `_is_process_running` uses `os.kill(pid, 0)`. There is also a Windows-specific path that resolves a venv launcher to its child Python PID. Live attach verified (Windows 11, Python 3.15.3, run as the normal user, no elevation): `py -3.15 -m profiling.sampling attach <pid>` attached to a separate dummy Python process running a 120-second sleep script. It captured about 117,000 samples over 117.46 seconds at roughly 1,000 samples/sec, with 0.00% error rate and 1 missed sample (0.00%). The profile attributed nearly all samples to the target's `<module>` line, which is expected for a sleep script. Not yet verified: attach against an async FastAPI workload, whether the 3.15 sampler reports asyncio task trees (the `--async-aware` requirement), and whether elevation is needed for processes owned by other users. External PID attach on Windows is also still untested. If the sampling module cannot attach to another process, this must go to the mentor before building Module A on it.
+
 ## Open risks
 
 1. If Python 3.15 or the Tachyon API is not available on Windows, the plan says to stop and ask the mentor, not to substitute another profiler (`py-spy`, `cProfile`, `yappi`). Record the evidence and raise it.
@@ -32,4 +45,4 @@ The sandbox is not the target machine. External PID attachment must be tested on
 
 ## Status
 
-Day 1 documentation is in progress. The checks above remain open until run on the Windows machine.
+Blocked on Python 3.15. The Windows check `py -3.15 --version` failed, so Days 3 onward (which need the target runtime for profiler work) cannot be verified until a Python 3.15 build is installed or the mentor approves a different target environment. Day 3's target app itself does not depend on Tachyon and could proceed on Python 3.11 or 3.13 if the mentor agrees, but that is a plan change and needs approval first.
