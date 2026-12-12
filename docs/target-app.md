@@ -1,0 +1,45 @@
+# Target App (`target_app`)
+
+A standalone FastAPI + `asyncio` workload used as the external profiling target for TachyonPulse. It contains no profiler hooks or instrumentation.
+
+## Running the server
+
+From the repository root with the Python 3.15 virtual environment active:
+
+```powershell
+python -m target_app.run
+```
+
+On startup, the process prints its PID and starts `uvicorn` on `http://127.0.0.1:8000`:
+
+```text
+Starting target_app (PID: <pid>)
+INFO:     Started server process [<pid>]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+```
+
+## Endpoints
+
+### `GET /health`
+
+Returns a simple health-check payload.
+
+Expected output:
+
+```json
+{"status":"ok"}
+```
+
+### `GET /work`
+
+Runs non-blocking async work (`await asyncio.sleep(0.05)` plus a small data transform) and returns the computed result along with `elapsed_ms`.
+
+Expected output:
+
+```json
+{"result":{"count":100,"checksum":328350},"elapsed_ms":51.23}
+```
+
+(`elapsed_ms` varies slightly per request.)
