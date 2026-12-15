@@ -69,3 +69,18 @@ Expected output:
 ```json
 {"blocked_ms":50.0,"elapsed_ms":50.41}
 ```
+
+## Running tests
+
+From the repository root with the Python 3.15 `.venv` active (or calling the `.venv` executable directly):
+
+```powershell
+.\.venv\Scripts\pytest.exe -q
+```
+
+## Expected behavior and limitations
+
+- **Single-process workload**: `target_app` runs as a single `uvicorn` process (`127.0.0.1:8000`) with no profiler hooks or instrumentation embedded in the app source.
+- **Timing varies by machine**: `elapsed_ms` for `/work`, `/cpu`, and `/block` depends on host CPU speed, OS timer resolution, and background load.
+- **Intentional event-loop blocking**: `/block` calls `time.sleep()` directly inside an `async def` handler, which freezes the single `asyncio` event loop for the requested `duration_ms` (50 ms by default). During that interval, concurrent requests to the same process wait until the sleep finishes.
+- **Environment defaults are read at import time**: `TARGET_CPU_ITERATIONS` and `TARGET_BLOCK_MS` are evaluated when `target_app.main` is imported and clamped to `1..5000000` and `1.0..1000.0` respectively; out-of-range query parameters return HTTP `422`.
