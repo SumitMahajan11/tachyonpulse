@@ -42,6 +42,28 @@ At Day 2 there are no tests yet, so pytest reporting "no tests collected" is exp
 - `reports/mid-review/` — evidence for the 27–30 December review.
 - `docs/` — requirements, architecture, compatibility, and setup notes.
 
+## CLI usage
+
+Run the profiler CLI with the `.venv` active (sampling is not implemented yet on Day 7; the CLI validates the target PID and options):
+
+```powershell
+python -m profiler --help
+python -m profiler <PID> --duration 5 --rate 100 --async-aware
+```
+
+Accepted options (validated only, not acted on yet):
+- `--duration` (`0.1`–`3600.0` seconds, default `10.0`)
+- `--rate` (`1`–`10000` Hz, default `100`)
+- `--async-aware` (flag)
+- `--output` (optional file path; must not be empty or an existing directory)
+
+Verified error cases (all return non-zero exit codes with no traceback):
+- Non-integer PID (`python -m profiler abc`): exit `2`, `invalid PID 'abc': must be a positive integer`
+- Zero PID (`python -m profiler 0`): exit `2`, `invalid PID 0: must be a positive integer greater than 0`
+- Negative PID (`python -m profiler -5`): exit `2`, `invalid PID -5: must be a positive integer greater than 0`
+- Nonexistent PID (`python -m profiler 99999999`): exit `1`, `process with PID 99999999 does not exist or has already exited`
+- Own PID (`python -c "import os, sys; from profiler.cli import main; sys.exit(main([str(os.getpid())]))"`): exit `1`, `cannot profile the profiler CLI's own process`
+
 ## Status
 
 Scaffold only. No profiler functionality is implemented or verified yet.
