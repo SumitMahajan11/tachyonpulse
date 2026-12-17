@@ -11,6 +11,8 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+from profiler.sampler import SamplerError, capture_raw_samples
+
 DEFAULT_DURATION_SECONDS = 10.0
 MIN_DURATION_SECONDS = 0.1
 MAX_DURATION_SECONDS = 3600.0
@@ -195,11 +197,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
+    try:
+        result = capture_raw_samples(
+            args.pid,
+            duration_sec=args.duration,
+            rate_hz=args.rate,
+            async_aware=args.async_aware,
+            output_path=args.output,
+        )
+    except SamplerError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
     print(
-        f"Validated PID {args.pid} "
-        f"(duration={args.duration}s, rate={args.rate}Hz, "
-        f"async_aware={args.async_aware}, output={args.output}): "
-        "sampling not implemented yet (Day 8)"
+        f"Saved raw samples for PID {result.pid} "
+        f"(duration={result.duration_sec}s, rate={result.rate_hz}Hz, "
+        f"interval_usec={result.sample_interval_usec}, async_aware={result.async_aware}) "
+        f"to {result.output_path} ({result.bytes_written} bytes)"
     )
     return 0
 

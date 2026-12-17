@@ -103,24 +103,33 @@ def test_output_directory_rejected(tmp_path: Path) -> None:
 
 def test_valid_pid_with_live_subprocess(tmp_path: Path) -> None:
     target = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(30)"],
+        [
+            sys.executable,
+            "-c",
+            "import sys, time; print('ready', flush=True); time.sleep(30)",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
     )
     try:
+        assert target.stdout is not None
+        assert target.stdout.readline().strip() == "ready"
         out_file = tmp_path / "profile.folded"
         proc = _run_cli(
             str(target.pid),
             "--duration",
-            "2.5",
+            "0.5",
             "--rate",
-            "250",
+            "100",
             "--async-aware",
             "--output",
             str(out_file),
         )
         assert proc.returncode == 0
-        assert "sampling not implemented yet (Day 8)" in proc.stdout
+        assert f"Saved raw samples for PID {target.pid}" in proc.stdout
         assert proc.stderr == ""
-        assert not out_file.exists()
+        assert out_file.exists()
+        assert out_file.stat().st_size > 0
     finally:
         target.terminate()
         target.wait(timeout=5)
