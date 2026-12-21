@@ -124,3 +124,28 @@ def test_validation_errors_synthetic(tmp_path: Path) -> None:
     empty_file.write_text("", encoding="utf-8")
     with pytest.raises(SchemaValidationError, match="empty"):
         load_capture(empty_file)
+
+
+def test_loads_v1_0_schema_backward_compat_synthetic(tmp_path: Path) -> None:
+    """Verify SYNTHETIC schema_version 1.0 file without task_id/is_async loads cleanly."""
+    v1_0_file = tmp_path / "v1_0.jsonl"
+    v1_0_file.write_text(
+        json.dumps({"type": "header", "schema_version": "1.0", "pid": 100}) + "\n"
+        + json.dumps(
+            {
+                "type": "sample",
+                "timestamp": None,
+                "pid": 100,
+                "thread_id": 1,
+                "frames": [{"file": "a.py", "function": "f", "line": 1}],
+                "weight": 2,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    loaded = load_capture(v1_0_file)
+    assert loaded.schema_version == "1.0"
+    assert len(loaded.samples) == 1
+    assert loaded.samples[0].task_id is None
+    assert loaded.samples[0].is_async is False

@@ -229,6 +229,7 @@ def test_e2e_target_killed_mid_sampling_clean_error(tmp_path: Path) -> None:
             assert profiler_proc.returncode == 0
             assert "Traceback" not in stderr
             assert "Traceback" not in stdout
+            assert "warning: capture ended early" in stderr
             assert out_path.exists()
             assert out_path.stat().st_size > 0
             match = re.search(r"Captured (\d+) samples", stdout)
@@ -252,3 +253,73 @@ def test_e2e_nonexistent_pid_exits_one(tmp_path: Path) -> None:
     assert proc.returncode == 1
     assert "Traceback" not in proc.stderr
     assert "error:" in proc.stderr.lower()
+
+
+@pytest.mark.skipif(_SKIP_REAL_ATTACH, reason=_SKIP_REASON)
+def test_e2e_async_aware_chain_reconstruction(tmp_path: Path) -> None:
+    """Verify --async-aware captures real /chain await stacks (outer -> middle -> inner)."""
+    port = _free_port()
+    base_url = f"http://127.0.0.1:{port}"
+    target = _start_target_app(port)
+    stop_event = threading.Event()
+
+    def _drive_chain() -> None:
+        while not stop_event.is_set():
+            try:
+                httpx.get(
+                    f"{base_url}/chain",
+                    params={"depth": 4, "duration_ms": 120},
+                    timeout=3.0,
+                )
+            except httpx.HTTPError:
+                break
+
+    load_thread = threading.Thread(target=_drive_chain, daemon=True)
+    try:
+        _wait_for_health(base_url)
+        load_thread.start()
+
+        out_path = tmp_path / "async-chain.folded"
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "profiler",
+                str(target.pid),
+                "--duration",
+                "2",
+                "--async-aware",
+                "--output",
+                str(out_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert proc.returncode == 0, f"profiler failed: {proc.stderr}"
+        assert out_path.exists()
+        content = out_path.read_text(encoding="utf-8")
+        assert "_chain_outer" in content
+        assert "_chain_middle" in content
+        assert "_chain_inner" in content
+
+        capture = convert_raw(out_path, pid=target.pid, rate_hz=100, duration_s=2.0, async_aware=True)
+        assert any(s.is_async and s.task_id is not None for s in capture.samples)
+        chain_samples = [
+            s for s in capture.samples
+            if any(f.function == "_chain_inner" for f in s.frames)
+        ]
+        assert chain_samples
+        assert any(
+            {"_chain_outer", "_chain_middle", "_chain_inner"}.issubset({f.function for f in s.frames})
+            for s in chain_samples
+        )
+
+        norm_path = tmp_path / "async-chain-normalized.jsonl"
+        save_capture(norm_path, capture)
+        assert load_capture(norm_path) == capture
+    finally:
+        stop_event.set()
+        load_thread.join(timeout=2.0)
+        target.terminate()
+        target.wait(timeout=5)

@@ -1,4 +1,4 @@
-# TachyonPulse Normalized Sample Schema (`v1.0`)
+# TachyonPulse Normalized Sample Schema (`v1.1`)
 
 This document defines the versioned, normalized profiling sample format implemented in [`profiler/schema.py`](../profiler/schema.py) and populated from raw Python 3.15 `profiling.sampling` outputs via [`profiler/convert.py`](../profiler/convert.py).
 
@@ -16,7 +16,7 @@ Normalized captures are stored as UTF-8 JSON Lines (`.jsonl`):
 | Field | Type | Units | Nullable | Constraints / Notes |
 | --- | --- | --- | --- | --- |
 | `type` | `str` | — | No | Must be `"header"` in JSONL wire format. |
-| `schema_version` | `str` | semver-like string | No | Currently `"1.0"`. Unknown versions are rejected by `load_capture()`. |
+| `schema_version` | `str` | semver-like string | No | Currently `"1.1"` (`"1.0"` is also accepted by `load_capture()`). Unknown versions are rejected. |
 | `python_version` | `str \| null` | — | Yes | Target Python version (e.g. `"3.15.3"`), or `null` if unknown from raw input. |
 | `pid` | `int \| null` | OS process ID | Yes | Positive integer (`> 0`), or `null` if not provided. |
 | `rate_hz` | `int \| null` | Hz (samples/sec) | Yes | Positive integer (`> 0`), or `null` if not provided. |
@@ -33,6 +33,8 @@ Normalized captures are stored as UTF-8 JSON Lines (`.jsonl`):
 | `timestamp` | `float \| null` | seconds | Yes | Finite number `>= 0.0` if available, else `null`. |
 | `pid` | `int \| null` | OS process ID | Yes | Positive integer (`> 0`), or `null`. |
 | `thread_id` | `int \| null` | OS thread ID | Yes | Non-negative integer (`>= 0`), or `null`. |
+| `task_id` | `str \| null` | asyncio task name | Yes | Added in `v1.1`: task name from `<task>:<name>:0` in async-aware `.folded` output, or `null`. |
+| `is_async` | `bool` | — | No | Added in `v1.1`: `true` only when real output includes `<task>:` attribution; defaults to `false`. |
 | `frames` | `list[Frame]` | — | No | Non-empty list ordered **root-to-leaf** (outermost caller first, leaf frame last). |
 | `weight` | `int` | sample count | No | Integer `>= 1` representing how many times this sample/stack occurred. |
 

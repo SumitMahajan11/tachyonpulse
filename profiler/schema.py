@@ -9,8 +9,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA_VERSION = "1.0"
-SUPPORTED_SCHEMA_VERSIONS = frozenset({SCHEMA_VERSION})
+SCHEMA_VERSION = "1.1"
+SUPPORTED_SCHEMA_VERSIONS = frozenset({"1.0", SCHEMA_VERSION})
 
 
 class SchemaValidationError(ValueError):
@@ -73,6 +73,8 @@ class Sample:
     timestamp: float | None = None
     pid: int | None = None
     thread_id: int | None = None
+    task_id: str | None = None
+    is_async: bool = False
 
     def __post_init__(self) -> None:
         frames_tuple = tuple(self.frames)
@@ -103,6 +105,16 @@ class Sample:
                 f"Sample.thread_id must be a non-negative integer or None, got {self.thread_id!r}"
             )
 
+        if self.task_id is not None and (not isinstance(self.task_id, str) or not self.task_id.strip()):
+            raise SchemaValidationError(
+                f"Sample.task_id must be a non-empty string or None, got {self.task_id!r}"
+            )
+
+        if not isinstance(self.is_async, bool):
+            raise SchemaValidationError(
+                f"Sample.is_async must be a boolean, got {self.is_async!r}"
+            )
+
     def to_dict(self) -> dict[str, Any]:
         """Serialize sample to a JSON-compatible dictionary."""
         return {
@@ -110,6 +122,8 @@ class Sample:
             "timestamp": self.timestamp,
             "pid": self.pid,
             "thread_id": self.thread_id,
+            "task_id": self.task_id,
+            "is_async": self.is_async,
             "frames": [frame.to_dict() for frame in self.frames],
             "weight": self.weight,
         }
@@ -130,6 +144,8 @@ class Sample:
             timestamp=data.get("timestamp"),
             pid=data.get("pid"),
             thread_id=data.get("thread_id"),
+            task_id=data.get("task_id"),
+            is_async=data.get("is_async", False),
         )
 
 

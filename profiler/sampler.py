@@ -5,9 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+import time
 
 from profiling.sampling import CollapsedStackCollector, JsonlCollector
 from profiling.sampling.sample import SampleProfiler
+
+ASYNC_MODES = ("running", "all")
 
 
 class SamplerError(RuntimeError):
@@ -25,6 +28,9 @@ class SampleResult:
     async_aware: bool
     output_path: Path
     bytes_written: int
+    async_mode: str = "all"
+    actual_duration_sec: float | None = None
+    ended_early: bool = False
 
 
 def default_output_path(pid: int, ext: str = "folded") -> Path:
@@ -57,9 +63,13 @@ def capture_raw_samples(
     duration_sec: float,
     rate_hz: int,
     async_aware: bool = False,
+    async_mode: str = "all",
     output_path: Path | None = None,
 ) -> SampleResult:
     """Attach to `pid`, sample all threads non-blockingly, and export raw stacks."""
+    if async_mode not in ASYNC_MODES:
+        raise ValueError(f"async_mode must be one of {ASYNC_MODES}, got {async_mode!r}")
+
     interval_usec = rate_hz_to_interval_usec(rate_hz)
     target_path = output_path if output_path is not None else default_output_path(pid)
     target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -69,6 +79,8 @@ def capture_raw_samples(
     else:
         collector = CollapsedStackCollector(interval_usec)
 
+    profiler_async_arg: str | bool = async_mode if async_aware else False
+    started_at = time.monotonic()
     try:
         profiler = SampleProfiler(
             pid,
@@ -79,11 +91,14 @@ def capture_raw_samples(
         profiler.sample(
             collector,
             duration_sec=duration_sec,
-            async_aware=async_aware,
+            async_aware=profiler_async_arg,
         )
         collector.export(str(target_path))
     except (Exception, SystemExit) as exc:
         raise SamplerError(_format_attach_error(pid, exc)) from exc
+
+    actual_duration_sec = time.monotonic() - started_at
+    ended_early = actual_duration_sec < (duration_sec * 0.85)
 
     if not target_path.exists():
         raise SamplerError(f"sampling finished for PID {pid}, but no output file was written to {target_path}")
@@ -97,4 +112,7 @@ def capture_raw_samples(
         async_aware=async_aware,
         output_path=target_path,
         bytes_written=bytes_written,
+        async_mode=async_mode,
+        actual_duration_sec=actual_duration_sec,
+        ended_early=ended_early,
     )

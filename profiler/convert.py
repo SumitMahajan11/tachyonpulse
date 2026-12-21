@@ -161,6 +161,15 @@ def convert_folded(
                     ) from exc
                 tokens = tokens[1:]
 
+            task_id: str | None = None
+            is_async = False
+            if tokens and tokens[0].startswith("<task>:") and len(tokens) > 1:
+                task_parts = tokens[0].split(":", 2)
+                if len(task_parts) >= 2 and task_parts[1]:
+                    task_id = task_parts[1]
+                    is_async = True
+                    tokens = tokens[1:]
+
             if not tokens:
                 raise SchemaValidationError(f"No stack frames found on line {line_no} of {source}")
 
@@ -187,6 +196,8 @@ def convert_folded(
                     timestamp=None,
                     pid=pid,
                     thread_id=thread_id,
+                    task_id=task_id,
+                    is_async=is_async,
                 )
             )
 

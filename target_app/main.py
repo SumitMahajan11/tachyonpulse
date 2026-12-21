@@ -99,3 +99,39 @@ async def block(
         "blocked_ms": duration_ms,
         "elapsed_ms": elapsed_ms,
     }
+
+
+async def _chain_inner(duration_ms: float, remaining_depth: int) -> int:
+    """Leaf coroutine in the /chain await stack."""
+    if remaining_depth > 0:
+        return await _chain_inner(duration_ms, remaining_depth - 1) + 1
+    await asyncio.sleep(duration_ms / 1000.0)
+    return 1
+
+
+async def _chain_middle(duration_ms: float, remaining_depth: int) -> int:
+    """Middle coroutine in the /chain await stack."""
+    return await _chain_inner(duration_ms, remaining_depth) + 1
+
+
+async def _chain_outer(duration_ms: float, depth: int) -> int:
+    """Outer coroutine in the /chain await stack."""
+    extra_depth = max(0, depth - 3)
+    return await _chain_middle(duration_ms, extra_depth) + 1
+
+
+@app.get("/chain")
+async def chain(
+    depth: int = Query(default=3, ge=1, le=10),
+    duration_ms: float = Query(default=50.0, ge=1.0, le=MAX_BLOCK_MS),
+) -> dict[str, int | float]:
+    """Run a nested async await chain (outer -> middle -> inner) for async profiling."""
+    start = time.perf_counter()
+    frames_traversed = await _chain_outer(duration_ms, depth)
+    elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
+    return {
+        "depth": depth,
+        "frames_traversed": frames_traversed,
+        "duration_ms": duration_ms,
+        "elapsed_ms": elapsed_ms,
+    }

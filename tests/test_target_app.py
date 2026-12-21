@@ -124,3 +124,28 @@ def test_block_env_override_and_clamp(monkeypatch: pytest.MonkeyPatch) -> None:
             assert reloaded.DEFAULT_BLOCK_MS == target_main.MAX_BLOCK_MS
     finally:
         importlib.reload(target_main)
+
+
+def test_chain_default_and_custom_depth() -> None:
+    response = client.get("/chain", params={"depth": 5, "duration_ms": 15.0})
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload.keys()) == {"depth", "frames_traversed", "duration_ms", "elapsed_ms"}
+    assert payload["depth"] == 5
+    assert payload["frames_traversed"] == 5
+    assert payload["duration_ms"] == 15.0
+    assert 10.0 <= payload["elapsed_ms"] < 5000.0
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"depth": 0},
+        {"depth": 11},
+        {"duration_ms": 0.5},
+        {"duration_ms": target_main.MAX_BLOCK_MS + 1.0},
+    ],
+)
+def test_chain_out_of_range_returns_422(params: dict[str, int | float]) -> None:
+    response = client.get("/chain", params=params)
+    assert response.status_code == 422

@@ -106,7 +106,7 @@ def test_valid_pid_with_live_subprocess(tmp_path: Path) -> None:
         [
             sys.executable,
             "-c",
-            "import sys, time; print('ready', flush=True); time.sleep(30)",
+            "import asyncio; print('ready', flush=True); asyncio.run(asyncio.sleep(30))",
         ],
         stdout=subprocess.PIPE,
         text=True,

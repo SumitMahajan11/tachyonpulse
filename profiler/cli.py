@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
-from profiler.sampler import SamplerError, capture_raw_samples
+from profiler.sampler import ASYNC_MODES, SamplerError, capture_raw_samples
 
 DEFAULT_DURATION_SECONDS = 10.0
 MIN_DURATION_SECONDS = 0.1
@@ -167,7 +167,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--async-aware",
         action="store_true",
-        help="Enable async task/coroutine stack attribution (accepted, not acted on yet).",
+        help="Enable async task/coroutine stack attribution via Tachyon async sampling.",
+    )
+    parser.add_argument(
+        "--async-mode",
+        choices=ASYNC_MODES,
+        default="all",
+        help="Async profiling mode when --async-aware is set: 'running' or 'all' (default: all).",
     )
     parser.add_argument(
         "--output",
@@ -203,11 +209,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             duration_sec=args.duration,
             rate_hz=args.rate,
             async_aware=args.async_aware,
+            async_mode=args.async_mode,
             output_path=args.output,
         )
     except SamplerError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+
+    if result.ended_early and result.actual_duration_sec is not None:
+        print(
+            f"warning: capture ended early at {result.actual_duration_sec:.2f}s "
+            f"before requested --duration {result.duration_sec:.2f}s "
+            f"(target PID {result.pid} exited); keeping partial capture",
+            file=sys.stderr,
+        )
 
     print(
         f"Saved raw samples for PID {result.pid} "
