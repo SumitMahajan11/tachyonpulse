@@ -11,11 +11,16 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+from profiler.blocker import DEFAULT_THRESHOLD_MS
+from profiler.blocker_inject import write_inject_script
 from profiler.sampler import ASYNC_MODES, SamplerError, capture_raw_samples
 
 DEFAULT_DURATION_SECONDS = 10.0
 MIN_DURATION_SECONDS = 0.1
 MAX_DURATION_SECONDS = 3600.0
+
+MIN_BLOCK_THRESHOLD_MS = 0.1
+MAX_BLOCK_THRESHOLD_MS = 60_000.0
 
 DEFAULT_RATE_HZ = 100
 MIN_RATE_HZ = 1
@@ -120,6 +125,27 @@ def parse_rate(raw_rate: str) -> int:
     return rate
 
 
+def parse_threshold_ms(raw_threshold: str) -> float:
+    """Parse and validate --block-threshold-ms in milliseconds."""
+    try:
+        threshold = float(raw_threshold)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"invalid --block-threshold-ms {raw_threshold!r}: must be a number"
+        ) from exc
+
+    if (
+        not math.isfinite(threshold)
+        or threshold < MIN_BLOCK_THRESHOLD_MS
+        or threshold > MAX_BLOCK_THRESHOLD_MS
+    ):
+        raise argparse.ArgumentTypeError(
+            f"invalid --block-threshold-ms {threshold}: must be between "
+            f"{MIN_BLOCK_THRESHOLD_MS} and {MAX_BLOCK_THRESHOLD_MS} ms"
+        )
+    return threshold
+
+
 def parse_output(raw_output: str) -> Path:
     """Parse and validate --output file path."""
     if not raw_output.strip():
@@ -181,6 +207,32 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional output file path for folded stacks or report.",
     )
+    parser.add_argument(
+        "--detect-blockers",
+        action="store_true",
+        help=(
+            "Inject the sys.monitoring event-loop blocker detector into the target PID "
+            "via sys.remote_exec instead of sampling stacks."
+        ),
+    )
+    parser.add_argument(
+        "--block-threshold-ms",
+        type=parse_threshold_ms,
+        default=DEFAULT_THRESHOLD_MS,
+        help=(
+            f"Threshold in milliseconds for --detect-blockers "
+            f"({MIN_BLOCK_THRESHOLD_MS}..{MAX_BLOCK_THRESHOLD_MS}, default: {DEFAULT_THRESHOLD_MS})."
+        ),
+    )
+    parser.add_argument(
+        "--blocker-output",
+        type=parse_output,
+        default=None,
+        help=(
+            "Output JSONL file path for --detect-blockers "
+            "(default: benchmarks/results/blockers-<pid>.jsonl)."
+        ),
+    )
     return parser
 
 
@@ -193,6 +245,49 @@ def validate_target_pid(pid: int) -> str | None:
     return None
 
 
+def _run_blocker_detection(args: argparse.Namespace) -> int:
+    """Inject the event-loop blocker detector into ``args.pid`` via sys.remote_exec."""
+    if not hasattr(sys, "remote_exec"):
+        print(
+            "error: sys.remote_exec is not available in this Python build; "
+            "cannot inject blocker detector into a live process",
+            file=sys.stderr,
+        )
+        return 1
+
+    repo_root = Path(__file__).resolve().parent.parent
+    output_path = (
+        args.blocker_output
+        if args.blocker_output is not None
+        else Path("benchmarks") / "results" / f"blockers-{args.pid}.jsonl"
+    )
+    script_path = write_inject_script(
+        repo_root=repo_root,
+        threshold_ms=args.block_threshold_ms,
+        output_path=output_path,
+    )
+    try:
+        sys.remote_exec(args.pid, str(script_path))
+    except Exception as exc:
+        msg = str(exc)
+        if "PyRuntime" in msg:
+            print(
+                f"error: failed to attach to PID {args.pid}: {msg}. "
+                "On Windows inside a venv, pass the actual Python child PID printed by "
+                "target_app rather than the venv launcher wrapper PID.",
+                file=sys.stderr,
+            )
+        else:
+            print(f"error: sys.remote_exec failed for PID {args.pid}: {msg}", file=sys.stderr)
+        return 1
+
+    print(
+        f"Injected event-loop blocker detector into PID {args.pid} "
+        f"(threshold={args.block_threshold_ms}ms) -> {output_path}"
+    )
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the profiler CLI and return an exit status code."""
     parser = build_parser()
@@ -202,6 +297,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if error is not None:
         print(f"error: {error}", file=sys.stderr)
         return 1
+
+    if args.detect_blockers:
+        return _run_blocker_detection(args)
 
     try:
         result = capture_raw_samples(
