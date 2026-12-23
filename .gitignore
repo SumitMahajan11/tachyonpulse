@@ -18,6 +18,8 @@ benchmarks/results/*
 # Dashboard build output and dependencies
 dashboard/node_modules/
 dashboard/dist/
+!dashboard/public/samples/
+!dashboard/public/samples/**
 
 # Rust build output (added later if the Rust boundary is verified)
 compiler/rust/target/
