@@ -1,0 +1,46 @@
+/* Hallmark v2.0.0 · theme: custom (instrument-light) · genre: modern-minimal · scope: app */
+/* Critique: crisp light flamegraph viewer prioritizing frame legibility, zero CDN deps, distinct async task palette. */
+
+:root {
+  --bg-canvas: #f5f4f0;
+  --bg-surface: #ffffff;
+  --bg-subtle: #eceae4;
+  --bg-tooltip: #1c1b19;
+  --ink-primary: #1a1917;
+  --ink-secondary: #57534e;
+  --ink-inverse: #f9f8f6;
+  --border-hairline: #ddd9d0;
+  --border-strong: #bdb7aa;
+  --accent-focus: #0b57d0;
+  --accent-action: #1a1917;
+  --accent-action-hover: #33302c;
+  --accent-error: #a61b1b;
+  --accent-error-bg: #fceaea;
+  --accent-warn-bg: #fdf4e3;
+  --accent-warn-ink: #7c4d03;
+  --match-stroke: #111110;
+  --match-fill: #f6c445;
+
+  /* Flamegraph palettes */
+  --frame-root: #d8d3c8;
+  --frame-thread: #52606d;
+  --frame-async-1: #2b5b84;
+  --frame-async-2: #356c9c;
+  --frame-async-3: #1f486b;
+  --frame-sync-1: #c9582e;
+  --frame-sync-2: #d67134;
+  --frame-sync-3: #b84a27;
+  --frame-sync-4: #de8a3e;
+  --frame-sync-5: #bf6429;
+  --frame-sync-6: #a64628;
+  --frame-text-dark: #1a1917;
+  --frame-text-light: #ffffff;
+
+  /* Typography (local system stacks — zero CDN calls) */
+  --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --container-max: 1440px;
+}
