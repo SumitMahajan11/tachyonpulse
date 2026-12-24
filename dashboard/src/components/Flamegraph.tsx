@@ -13,7 +13,7 @@ interface TooltipState {
   y: number;
 }
 
-const ROW_HEIGHT = 24;
+const ROW_HEIGHT = 25;
 const CHAR_WIDTH_PX = 6.7;
 const MIN_LABEL_WIDTH_PX = 36;
 const DEFAULT_WIDTH_PX = 1120;
@@ -50,8 +50,11 @@ function getNodeFill(node: FlameNode, isMatch: boolean): string {
 }
 
 function getNodeTextFill(node: FlameNode, isMatch: boolean): string {
-  if (isMatch || node.kind === "root") {
+  if (isMatch) {
     return "var(--frame-text-dark)";
+  }
+  if (node.kind === "root") {
+    return "var(--frame-root-text)";
   }
   return "var(--frame-text-light)";
 }
@@ -96,6 +99,7 @@ function findNodeById(node: FlameNode, targetId: string): FlameNode | null {
 
 export function Flamegraph({ root, searchQuery }: FlamegraphProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const [width, setWidth] = useState<number>(DEFAULT_WIDTH_PX);
   const [zoomId, setZoomId] = useState<string | null>(null);
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
@@ -145,7 +149,6 @@ export function Flamegraph({ root, searchQuery }: FlamegraphProps) {
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   const { nodes, svgHeight, matchCount, matchedSamples } = useMemo(() => {
-    const totalValue = activeRoot.value || 1;
     const h = hierarchy<FlameNode>(activeRoot).sum((d) =>
       d.children.length === 0 ? d.value : d.self,
     );
@@ -166,8 +169,6 @@ export function Flamegraph({ root, searchQuery }: FlamegraphProps) {
       }
     }
 
-    // Sanity ensure activeRoot fills total width proportionally.
-    void totalValue;
     return {
       nodes: descendants,
       svgHeight: computedHeight,
@@ -177,6 +178,7 @@ export function Flamegraph({ root, searchQuery }: FlamegraphProps) {
   }, [activeRoot, width, normalizedQuery]);
 
   const totalSamples = root.value || 1;
+  const activeSamples = activeRoot.value || 1;
   const isZoomed = activeRoot.id !== root.id;
 
   const handleSelectNode = (node: HierarchyRectangularNode<FlameNode>) => {
@@ -188,6 +190,24 @@ export function Flamegraph({ root, searchQuery }: FlamegraphProps) {
     setTooltip(null);
   };
 
+  const handleMoveFocus = (currentEl: SVGGElement, delta: number) => {
+    const svg = svgRef.current;
+    if (!svg) {
+      return;
+    }
+    const items = Array.from(svg.querySelectorAll<SVGGElement>("g.flame-node"));
+    const idx = items.indexOf(currentEl);
+    if (idx === -1) {
+      return;
+    }
+    const nextIdx = Math.max(0, Math.min(items.length - 1, idx + delta));
+    items[nextIdx]?.focus();
+  };
+
+  if (root.value === 0) {
+    return <div className="empty-inline">No stack samples available to render.</div>;
+  }
+
   return (
     <div className="flamegraph-container">
       <div className="zoom-bar">
@@ -195,10 +215,13 @@ export function Flamegraph({ root, searchQuery }: FlamegraphProps) {
           {isZoomed ? (
             <span>
               Zoomed into <span className="zoom-frame-name">{activeRoot.name}</span>{" "}
-              ({activeRoot.value} samples, {((activeRoot.value / totalSamples) * 100).toFixed(1)}%)
+              ({activeRoot.value.toLocaleString()} samples,{" "}
+              {((activeRoot.value / totalSamples) * 100).toFixed(1)}% of total)
             </span>
           ) : (
-            <span>Click any frame to zoom in. Press Escape or Reset zoom to return.</span>
+            <span>
+              Click a frame or press Enter to zoom. Arrow keys move focus; Escape resets zoom.
+            </span>
           )}
         </div>
         <div className="toolbar-group">
@@ -210,7 +233,7 @@ export function Flamegraph({ root, searchQuery }: FlamegraphProps) {
           )}
           <button
             type="button"
-            className="btn"
+            className="btn btn-compact"
             disabled={!isZoomed}
             onClick={() => setZoomId(null)}
           >
@@ -221,6 +244,7 @@ export function Flamegraph({ root, searchQuery }: FlamegraphProps) {
 
       <div ref={containerRef} className="flamegraph-scroll">
         <svg
+          ref={svgRef}
           className="flamegraph-svg"
           viewBox={`0 0 ${width} ${svgHeight}`}
           width={width}
@@ -239,11 +263,12 @@ export function Flamegraph({ root, searchQuery }: FlamegraphProps) {
             const textFill = getNodeTextFill(d.data, isMatch);
             const label = truncateLabel(d.data.name, boxW);
             const pct = ((d.data.value / totalSamples) * 100).toFixed(1);
-            const ariaText = `${d.data.name}, ${d.data.value} samples (${pct}%)`;
+            const ariaText = `${d.data.name}, ${d.data.kind} frame, ${d.data.value} samples (${pct}%)`;
 
             return (
               <g
                 key={d.data.id}
+                className="flame-node"
                 transform={`translate(${d.x0},${d.y0})`}
                 role="button"
                 tabIndex={0}
@@ -253,6 +278,15 @@ export function Flamegraph({ root, searchQuery }: FlamegraphProps) {
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
                     handleSelectNode(d);
+                  } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+                    event.preventDefault();
+                    handleMoveFocus(event.currentTarget, 1);
+                  } else if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+                    event.preventDefault();
+                    handleMoveFocus(event.currentTarget, -1);
+                  } else if (event.key === "Escape" && isZoomed) {
+                    event.preventDefault();
+                    setZoomId(null);
                   }
                 }}
                 onMouseMove={(event) => {
@@ -277,9 +311,9 @@ export function Flamegraph({ root, searchQuery }: FlamegraphProps) {
                   className={isMatch ? "flame-rect flame-rect-matched" : "flame-rect"}
                   width={boxW}
                   height={boxH}
-                  rx={1.5}
+                  rx={2}
                   fill={fill}
-                  opacity={normalizedQuery && !isMatch ? 0.35 : 1}
+                  opacity={normalizedQuery && !isMatch ? 0.28 : 1}
                 />
                 {label && (
                   <text
@@ -304,10 +338,13 @@ export function Flamegraph({ root, searchQuery }: FlamegraphProps) {
           aria-live="polite"
           style={{
             left: Math.min(tooltip.x + 14, Math.max(8, window.innerWidth - 476)),
-            top: Math.min(tooltip.y + 16, Math.max(8, window.innerHeight - 120)),
+            top: Math.min(tooltip.y + 16, Math.max(8, window.innerHeight - 130)),
           }}
         >
-          <div className="tooltip-name">{tooltip.node.name}</div>
+          <div className="tooltip-header">
+            <span className="tooltip-name">{tooltip.node.name}</span>
+            <span className="tooltip-kind">{tooltip.node.kind}</span>
+          </div>
           {tooltip.node.file && (
             <div className="tooltip-loc">
               {tooltip.node.file}
@@ -315,8 +352,12 @@ export function Flamegraph({ root, searchQuery }: FlamegraphProps) {
             </div>
           )}
           <div className="tooltip-stats">
-            {tooltip.node.value} samples ({((tooltip.node.value / totalSamples) * 100).toFixed(2)}
-            % of total), self: {tooltip.node.self}
+            {tooltip.node.value.toLocaleString()} samples (
+            {((tooltip.node.value / totalSamples) * 100).toFixed(2)}% total
+            {isZoomed
+              ? `, ${((tooltip.node.value / activeSamples) * 100).toFixed(2)}% view`
+              : ""}
+            ) · self: {tooltip.node.self.toLocaleString()}
           </div>
         </div>
       )}

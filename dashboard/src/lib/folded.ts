@@ -33,6 +33,9 @@ export interface ParsedFoldedProfile {
   blankLines: number;
   hasThreadRoots: boolean;
   hasAsyncFrames: boolean;
+  uniqueFunctions: number;
+  threadCount: number;
+  asyncTaskCount: number;
 }
 
 export interface FlameNode {
@@ -111,6 +114,9 @@ export function parseFoldedText(text: string): ParsedFoldedProfile {
   let blankLines = 0;
   let hasThreadRoots = false;
   let hasAsyncFrames = false;
+  const uniqueFuncs = new Set<string>();
+  const threads = new Set<string>();
+  const asyncTasks = new Set<string>();
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
@@ -156,9 +162,15 @@ export function parseFoldedText(text: string): ParsedFoldedProfile {
     const frames = tokens.map(parseFrameToken);
     if (frames[0]?.kind === "thread") {
       hasThreadRoots = true;
+      threads.add(frames[0].raw);
     }
-    if (frames.some((f) => f.kind === "async")) {
-      hasAsyncFrames = true;
+    for (const f of frames) {
+      if (f.kind === "async") {
+        hasAsyncFrames = true;
+        asyncTasks.add(f.raw);
+      } else if (f.kind === "sync") {
+        uniqueFuncs.add(f.label);
+      }
     }
 
     entries.push({ frames, count });
@@ -173,6 +185,9 @@ export function parseFoldedText(text: string): ParsedFoldedProfile {
     blankLines,
     hasThreadRoots,
     hasAsyncFrames,
+    uniqueFunctions: uniqueFuncs.size,
+    threadCount: threads.size,
+    asyncTaskCount: asyncTasks.size,
   };
 }
 
