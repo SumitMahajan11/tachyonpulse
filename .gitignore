@@ -14,6 +14,8 @@ samples/
 *.samples.json
 benchmarks/results/*
 !benchmarks/results/.gitkeep
+!benchmarks/results/mid-review-overhead.json
+!benchmarks/results/mid-review-blockers-20ms.jsonl
 
 # Dashboard build output and dependencies
 dashboard/node_modules/

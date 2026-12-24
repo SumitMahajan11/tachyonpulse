@@ -133,3 +133,27 @@ def test_valid_pid_with_live_subprocess(tmp_path: Path) -> None:
     finally:
         target.terminate()
         target.wait(timeout=5)
+
+
+def test_remote_exec_pyruntime_error_points_to_target_app_pid(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    def _fake_remote_exec(pid: int, script: str) -> None:
+        raise RuntimeError("Failed to find the PyRuntime section")
+
+    monkeypatch.setattr("profiler.cli.is_process_running", lambda pid: True)
+    monkeypatch.setattr(sys, "remote_exec", _fake_remote_exec, raising=False)
+
+    out_file = tmp_path / "blockers.jsonl"
+    exit_code = main(
+        ["12345", "--detect-blockers", "--blocker-output", str(out_file)]
+    )
+    captured = capsys.readouterr()
+
+    assert exit_code == 1
+    assert "Failed to find the PyRuntime section" in captured.err
+    assert "target_app" in captured.err
+    assert "launcher wrapper PID" in captured.err
+    assert "Traceback" not in captured.err
