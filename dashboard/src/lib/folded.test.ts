@@ -1,3 +1,4 @@
+import day15Aggregated from "../../public/samples/day15-aggregated.folded?raw";
 import { describe, expect, it } from "vitest";
 import { buildFlameTree, parseFoldedText, parseFrameToken } from "./folded";
 
@@ -92,5 +93,22 @@ describe("parseFoldedText", () => {
     const noThreadTree = buildFlameTree(parsed, { hideThreadRoots: true });
     expect(noThreadTree.value).toBe(10);
     expect(noThreadTree.children[0].name).toBe("foo");
+  });
+
+  it("parses real day15-aggregated.folded and root total equals sum of counts", () => {
+    const rawText: string = day15Aggregated;
+    expect(rawText.includes("\r")).toBe(false);
+
+    const parsed = parseFoldedText(rawText);
+    const expectedSum = rawText
+      .split("\n")
+      .filter((line: string) => line.trim().length > 0)
+      .reduce((acc: number, line: string) => acc + Number.parseInt(line.trim().split(/\s+/).pop() ?? "0", 10), 0);
+
+    expect(parsed.skippedLines).toBe(0);
+    expect(parsed.totalSamples).toBe(expectedSum);
+
+    const tree = buildFlameTree(parsed);
+    expect(tree.value).toBe(expectedSum);
   });
 });
