@@ -2,7 +2,7 @@
 
 Generated: `2026-12-24T02:47:52.040804+00:00`
 
-Each threshold test starts `target_app` fresh, attaches via the printed real Python PID, 
+Each threshold test starts `target_app` fresh, attaches via the printed real Python PID,
 hits `/block?duration_ms=50.0` 20 times, then hits `/health` 50 times and `/work` 50 times as negative controls.
 
 ## Summary Table

@@ -53,9 +53,24 @@ Generated: `2026-12-24T02:48:19.707307+00:00`
 | Sampler 100 Hz (--async-aware) | 4.539 [4.471–6.470] | -13.74% | 9.107 [8.196–13.722] | 13.192 [11.845–19.732] | 1995.9 [1453.5–2057.5] | +10.46% | yes (ranges overlap) |
 | Blocker detector (20 ms) | 3.985 [3.721–5.812] | -24.27% | 7.608 [6.948–12.405] | 10.268 [9.178–27.038] | 2306.1 [1565.2–2465.4] | +27.63% | yes (ranges overlap) |
 
+## Tight /health Comparison (10 alternating pairs × 5000 seq)
+
+To cancel time-based drift observed in the blocked 5-run test above, `/health` was re-run with `baseline` and `sampler_100hz` alternating per pair (`baseline`, `sampler_100hz`, ...), 5000 sequential requests each (200 warm-up), 10 runs per mode. Every sampler run remained active for the full workload (`34.9–67.3 KB` folded output captured per run). Raw data: `benchmarks/results/mid-review-health-tight.json` (`10,113 bytes`).
+
+| Mode | Mean ms (med [min–max]) | Δ vs baseline | p95 ms (med [min–max]) | p99 ms (med [min–max]) | RPS (med [min–max]) | Δ RPS | Ranges overlap? |
+| --- | --- | ---: | --- | --- | --- | ---: | --- |
+| Baseline (no profiler) | 1.085 [0.733–1.629] | — | 1.960 [1.432–2.592] | 2.410 [1.810–4.079] | 923.5 [613.7–1364.4] | — | — |
+| Sampler 100 Hz | 1.096 [0.841–1.668] | +1.05% (+0.011 ms) | 1.991 [1.601–2.274] | 2.318 [2.131–3.004] | 914.2 [599.1–1188.6] | -1.01% | yes |
+
+**Honest reading**: Alternating the run order collapsed the earlier `+49.6%` (`+0.416 ms`) gap down to `+1.05%` (`+0.011 ms` difference in medians; paired median delta `+0.042 ms`, with `sampler_100hz` actually lower in pairs 2–4 and higher in pairs 1 and 5–10). Notice the drift across the 20 runs itself: pairs 1–4 baseline averaged `1.25–1.63 ms`, while pairs 7–10 baseline dropped to `0.73–1.14 ms`. That confirms the original blocked `/health` gap was dominated by drift and sub-millisecond variance rather than a ~50% profiler slowdown. At the same time, because both medians sit right at ~1.1 ms with wide overlapping `[min–max]` spreads, this test still cannot resolve single-digit-percent overhead cleanly—only that any true `sampler_100hz` overhead on `/health` is far smaller than the original blocked estimate and not distinguishable from run-to-run variance on this machine.
+
 ## Interpretation & Caveats
 
+- **Measurement floor**: The benchmark's measurement floor is about 1 ms on this machine.
+- **`/health` (1000 seq, original blocked 5-run test)**: **Inconclusive**. Sampler 100 Hz showed median `+49.6%` (`1.255 ms` vs `0.839 ms`, `+0.416 ms` absolute) and Sampler 1000 Hz showed median `+50.6%` (`1.263 ms` vs `0.839 ms`, `+0.424 ms` absolute) on a baseline whose own run range is `0.602–1.175 ms`. The absolute difference is about `0.4 ms`, near Windows timer resolution. In the tighter alternating 10-pair test above, the median delta dropped to `+0.011 ms` (`+1.05%`), with overlapping ranges (`baseline [0.733–1.629] ms`, `sampler_100hz [0.841–1.668] ms`).
+- **`/work` (100 seq)**: Small differences: `-1.25%` (`sampler_100hz`), `-2.45%` (`sampler_1000hz`), `-2.06%` (`sampler_100hz_async`), and `-2.63%` (`blocker_20ms`) relative to `62.965 ms` baseline. The negative values indicate noise (around Windows timer cadence for `asyncio.sleep(0.05)`), not speedups.
+- **`/cpu` (100 seq)**: Small differences with overlapping ranges for all samplers: `+9.59%` (`sampler_100hz`), `-4.00%` (`sampler_1000hz`), `-2.30%` (`sampler_100hz_async`), and `+8.27%` (`blocker_20ms`, separated range) relative to `23.751 ms` baseline. The negative values indicate noise, not speedups.
 - **Noise check**: `Within noise?` compares whether the `[min, max]` mean-latency range across the 5 runs overlaps with the baseline `[min, max]` range. Overlapping ranges mean the measured delta cannot be cleanly separated from run-to-run variance on this machine.
-- **Small sample caveat**: 5 runs per mode on a single developer workstation with background OS processes. Results reflect local loopback (`127.0.0.1:8000`) behavior and should not be generalized directly to production Linux hosts.
-- **Raw data**: `benchmarks/results/mid-review-overhead.json`.
+- **Small sample caveat**: 5 runs per mode (10 alternating pairs for the tight `/health` follow-up) on a single developer workstation with background OS processes. Results reflect local loopback (`127.0.0.1:8000`) behavior and should not be generalized directly to production Linux hosts.
+- **Raw data**: `benchmarks/results/mid-review-overhead.json` and `benchmarks/results/mid-review-health-tight.json`.
 - **Command**: `.\.venv\Scripts\python.exe scripts\benchmark_overhead.py`
