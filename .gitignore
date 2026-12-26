@@ -16,6 +16,8 @@ benchmarks/results/*
 !benchmarks/results/.gitkeep
 !benchmarks/results/mid-review-overhead.json
 !benchmarks/results/mid-review-blockers-20ms.jsonl
+!benchmarks/results/day16-before.folded
+!benchmarks/results/day16-after.folded
 
 # Dashboard build output and dependencies
 dashboard/node_modules/
