@@ -1,111 +1,297 @@
-/* Hallmark v2.0.0 · theme: custom (precision-instrument) · genre: modern-minimal · scope: app */
-/* Critique: dark-default performance instrument with crisp light toggle, zero CDN deps, tabular metrics, distinct sync vs async palettes. */
+/* Hallmark v2.0.0 · theme: custom (precision-instrument) · genre: modern-minimal · scope: app · modes: light+dark */
+/* Critique: dark-first performance instrument with refined warm-paper light mode, local IBM Plex Sans + JetBrains Mono, semantic category palette where user code visually leads and framework/stdlib recede. */
+/* Waived: 48 (SVG inline data attributes only where driven by computed percentages/coords; all colors & fonts go through tokens). */
 
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --bg-canvas: #0e1014;
-  --bg-surface: #151921;
-  --bg-surface-elevated: #1b202b;
-  --bg-subtle: #1e2430;
-  --bg-tooltip: #0b0d11;
-  --ink-primary: #edf0f5;
-  --ink-secondary: #9aa3b2;
-  --ink-muted: #768092;
-  --ink-inverse: #0e1014;
-  --border-hairline: #252c38;
-  --border-strong: #394354;
+  /* Surface scale (deep neutral graphite-slate, never pure #000) */
+  --bg-canvas: #0c0f14;
+  --bg-surface: #12161f;
+  --bg-surface-elevated: #181e29;
+  --bg-subtle: #1f2735;
+  --bg-inset: #0a0d12;
+  --bg-tooltip: #090c11;
+  --bg-backdrop: rgba(8, 10, 15, 0.72);
 
-  --accent-focus: #38bdf8;
-  --accent-action: #edf0f5;
-  --accent-action-hover: #d5dce6;
-  --accent-brand: #22b8cf;
-  --accent-brand-soft: rgba(34, 184, 207, 0.14);
-  --accent-error: #ff8080;
-  --accent-error-bg: rgba(224, 82, 82, 0.14);
-  --accent-warn-bg: rgba(245, 197, 66, 0.12);
-  --accent-warn-ink: #f7cf68;
-  --accent-danger: #f06565;
+  /* Text hierarchy (never pure #fff) */
+  --ink-primary: #edf1f7;
+  --ink-secondary: #a8b3c5;
+  --ink-muted: #8491a6;
+  --ink-inverse: #0c0f14;
 
-  --match-stroke: #ffffff;
-  --match-fill: #f5c542;
+  /* Borders & rules */
+  --border-hairline: #232b3a;
+  --border-subtle: #1c2330;
+  --border-strong: #374357;
 
-  /* Flamegraph palettes */
-  --frame-root: #2a3140;
-  --frame-root-text: #edf0f5;
-  --frame-thread: #485468;
-  --frame-async-1: #1d6496;
-  --frame-async-2: #1979a3;
-  --frame-async-3: #14537c;
-  --frame-sync-1: #c9582e;
-  --frame-sync-2: #d97336;
-  --frame-sync-3: #b44c26;
-  --frame-sync-4: #dd883c;
-  --frame-sync-5: #bf6229;
-  --frame-sync-6: #a34424;
-  --frame-text-dark: #111317;
-  --frame-text-light: #ffffff;
+  /* Primary accent (instrument phosphor teal) */
+  --accent-primary: #2dd4bf;
+  --accent-primary-hover: #5eead4;
+  --accent-primary-soft: rgba(45, 212, 191, 0.14);
+  --accent-primary-ink: #07211d;
+  --accent-focus: #5eead4;
 
-  /* Shadows */
-  --shadow-panel: 0 1px 0 rgba(255, 255, 255, 0.03), 0 8px 24px rgba(0, 0, 0, 0.28);
-  --shadow-tooltip: 0 10px 28px rgba(0, 0, 0, 0.55);
+  /* Semantic status */
+  --status-error-bg: rgba(239, 68, 68, 0.14);
+  --status-error-border: rgba(239, 68, 68, 0.38);
+  --status-error-ink: #fca5a5;
+  --status-warn-bg: rgba(245, 158, 11, 0.12);
+  --status-warn-border: rgba(245, 158, 11, 0.36);
+  --status-warn-ink: #fcd34d;
+  --status-ok-bg: rgba(45, 212, 191, 0.12);
+  --status-ok-ink: #5eead4;
 
-  /* Typography (local system stacks — zero CDN calls) */
-  --font-display: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
-  --font-sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "Cascadia Code", "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  /* Search match & pin highlights */
+  --match-fill: #facc15;
+  --match-ink: #111317;
+  --match-stroke: #fef9c3;
+  --pin-stroke: #2dd4bf;
 
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --container-max: 1440px;
+  /* Flamegraph semantic categories */
+  --cat-root-fill: #242c3b;
+  --cat-root-ink: #e2e8f0;
+  --cat-root-stroke: #333f54;
+
+  --cat-thread-fill: #2e384b;
+  --cat-thread-ink: #e2e8f0;
+  --cat-thread-stroke: #3d4b63;
+
+  /* Async task ramp (cool cerulean) */
+  --heat-async-0: #1b4d70;
+  --heat-async-1: #1f618c;
+  --heat-async-2: #2474a6;
+  --cat-async-ink: #f0f7fc;
+  --cat-async-stroke: #133650;
+
+  /* Application code heat ramp (perceptually stepped warm ochre -> amber -> coral) */
+  --heat-app-0: #5c3b1e;
+  --heat-app-1: #7d4c1c;
+  --heat-app-2: #a45b16;
+  --heat-app-3: #e08e26;
+  --heat-app-4: #f2a93b;
+  --heat-app-ink-low: #fdf4e7;
+  --heat-app-ink-high: #14110b;
+  --cat-app-stroke: #3a2612;
+
+  /* Stdlib / asyncio (calm slate-indigo, recessive) */
+  --cat-stdlib-fill: #253044;
+  --cat-stdlib-ink: #c6d2e6;
+  --cat-stdlib-dim-fill: #1b2230;
+  --cat-stdlib-dim-ink: #9aa7bd;
+  --cat-stdlib-stroke: #181f2c;
+
+  /* Framework / 3rd-party (quiet neutral charcoal, de-emphasized) */
+  --cat-framework-fill: #1f2530;
+  --cat-framework-ink: #a8b2c4;
+  --cat-framework-dim-fill: #171c25;
+  --cat-framework-dim-ink: #8e99ad;
+  --cat-framework-stroke: #12161f;
+
+  /* Diverging diff colors (colour-blind safe: orange/vermilion vs teal/cyan) */
+  --diff-regressed-fill: #ea580c;
+  --diff-regressed-soft: rgba(234, 88, 12, 0.16);
+  --diff-regressed-ink: #fdba74;
+  --diff-new-fill: #f97316;
+  --diff-new-soft: rgba(249, 115, 22, 0.18);
+  --diff-new-ink: #fed7aa;
+  --diff-improved-fill: #14b8a6;
+  --diff-improved-soft: rgba(20, 184, 166, 0.16);
+  --diff-improved-ink: #5eead4;
+  --diff-removed-fill: #38bdf8;
+  --diff-removed-soft: rgba(56, 189, 248, 0.16);
+  --diff-removed-ink: #bae6fd;
+  --diff-unchanged-soft: rgba(148, 163, 184, 0.12);
+  --diff-unchanged-ink: #a8b3c5;
+
+  /* Blocker severity colors */
+  --sev-moderate: #eab308;
+  --sev-elevated: #f97316;
+  --sev-critical: #ef4444;
+  --sev-moderate-bg: rgba(234, 179, 8, 0.16);
+  --sev-elevated-bg: rgba(249, 115, 22, 0.16);
+  --sev-critical-bg: rgba(239, 68, 68, 0.18);
+
+  /* Category chip tokens */
+  --chip-app-bg: rgba(242, 169, 59, 0.16);
+  --chip-app-ink: #fcd385;
+  --chip-async-bg: rgba(56, 189, 248, 0.16);
+  --chip-async-ink: #93d5fa;
+  --chip-stdlib-bg: rgba(148, 163, 184, 0.14);
+  --chip-stdlib-ink: #c6d2e6;
+  --chip-framework-bg: rgba(100, 116, 139, 0.16);
+  --chip-framework-ink: #a8b2c4;
+  --chip-thread-bg: rgba(148, 163, 184, 0.14);
+  --chip-thread-ink: #cbd5e1;
+
+  /* Elevation (lightness-led in dark mode) */
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --shadow-card: inset 0 0 0 1px var(--border-hairline);
+
+  /* Typography (bundled locally via @fontsource — zero runtime CDN calls) */
+  --font-sans: "IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", "SFMono-Regular", Consolas, Menlo, monospace;
+
+  /* Type scale (minimum 13px for readable UI content) */
+  --text-xs: 0.8125rem;  /* 13px */
+  --text-sm: 0.875rem;   /* 14px */
+  --text-base: 0.9375rem; /* 15px */
+  --text-md: 1.0625rem;  /* 17px */
+  --text-lg: 1.25rem;    /* 20px */
+  --text-xl: 1.5rem;     /* 24px */
+  --text-metric: 1.75rem;/* 28px */
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Radii */
+  --radius-xs: 3px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Layout */
+  --topbar-height: 56px;
+  --sidebar-width: 212px;
+  --container-max: 1600px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 120ms;
+  --dur-normal: 200ms;
+  --dur-slow: 320ms;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --bg-canvas: #f4f2ec;
-  --bg-surface: #ffffff;
-  --bg-surface-elevated: #faf9f5;
-  --bg-subtle: #ece9e1;
-  --bg-tooltip: #151921;
-  --ink-primary: #17191d;
-  --ink-secondary: #4f5662;
-  --ink-muted: #666f7d;
-  --ink-inverse: #f7f6f2;
-  --border-hairline: #d8d3c7;
-  --border-strong: #b6afa0;
+  /* Surface scale (warm archival paper) */
+  --bg-canvas: #f2efe8;
+  --bg-surface: #faf8f3;
+  --bg-surface-elevated: #fcfbf8;
+  --bg-subtle: #e6e1d5;
+  --bg-inset: #e9e4d9;
+  --bg-tooltip: #151922;
+  --bg-backdrop: rgba(21, 25, 34, 0.42);
 
-  --accent-focus: #0b57d0;
-  --accent-action: #17191d;
-  --accent-action-hover: #30343d;
-  --accent-brand: #0c6e81;
-  --accent-brand-soft: rgba(12, 110, 129, 0.1);
-  --accent-error: #a61b1b;
-  --accent-error-bg: #fceaea;
-  --accent-warn-bg: #fdf4e3;
-  --accent-warn-ink: #7c4d03;
-  --accent-danger: #b42318;
+  /* Text hierarchy */
+  --ink-primary: #14181f;
+  --ink-secondary: #3f4857;
+  --ink-muted: #566070;
+  --ink-inverse: #f7f5f0;
 
-  --match-stroke: #111317;
-  --match-fill: #f6c445;
+  /* Borders & rules */
+  --border-hairline: #d5cfc2;
+  --border-subtle: #e2ddd1;
+  --border-strong: #b4ab98;
 
-  /* Flamegraph palettes */
-  --frame-root: #d9d4c9;
-  --frame-root-text: #17191d;
-  --frame-thread: #4e5d70;
-  --frame-async-1: #1e5f8e;
-  --frame-async-2: #2471a3;
-  --frame-async-3: #184c72;
-  --frame-sync-1: #c9582e;
-  --frame-sync-2: #d67134;
-  --frame-sync-3: #b34925;
-  --frame-sync-4: #de8a3e;
-  --frame-sync-5: #bf6429;
-  --frame-sync-6: #9e4222;
-  --frame-text-dark: #111317;
-  --frame-text-light: #ffffff;
+  /* Primary accent (deep instrument teal for light ground) */
+  --accent-primary: #0f766e;
+  --accent-primary-hover: #0d5d57;
+  --accent-primary-soft: rgba(15, 118, 110, 0.11);
+  --accent-primary-ink: #faf8f3;
+  --accent-focus: #0f766e;
 
-  --shadow-panel: 0 1px 2px rgba(23, 25, 29, 0.05);
-  --shadow-tooltip: 0 8px 22px rgba(15, 23, 42, 0.25);
+  /* Semantic status */
+  --status-error-bg: #fceaea;
+  --status-error-border: #eababa;
+  --status-error-ink: #991b1b;
+  --status-warn-bg: #fdf3dc;
+  --status-warn-border: #e6cf94;
+  --status-warn-ink: #713f12;
+  --status-ok-bg: #e0f2ef;
+  --status-ok-ink: #0f5f58;
+
+  /* Search match & pin highlights */
+  --match-fill: #facc15;
+  --match-ink: #111317;
+  --match-stroke: #854d0e;
+  --pin-stroke: #0f766e;
+
+  /* Flamegraph semantic categories */
+  --cat-root-fill: #d8d2c5;
+  --cat-root-ink: #181c23;
+  --cat-root-stroke: #bdb5a4;
+
+  --cat-thread-fill: #475569;
+  --cat-thread-ink: #f8fafc;
+  --cat-thread-stroke: #334155;
+
+  /* Async task ramp (deep cerulean) */
+  --heat-async-0: #1e4f73;
+  --heat-async-1: #1d5d8c;
+  --heat-async-2: #17699e;
+  --cat-async-ink: #f5f9fc;
+  --cat-async-stroke: #143752;
+
+  /* Application code heat ramp */
+  --heat-app-0: #6b4220;
+  --heat-app-1: #8c521b;
+  --heat-app-2: #b45309;
+  --heat-app-3: #e08e26;
+  --heat-app-4: #f2a93b;
+  --heat-app-ink-low: #fef8f0;
+  --heat-app-ink-high: #14110b;
+  --cat-app-stroke: #4d2e14;
+
+  /* Stdlib / asyncio (calm slate, recessive) */
+  --cat-stdlib-fill: #3d4a5c;
+  --cat-stdlib-ink: #f1f5f9;
+  --cat-stdlib-dim-fill: #cfd6e0;
+  --cat-stdlib-dim-ink: #2c3747;
+  --cat-stdlib-stroke: #bcc5d1;
+
+  /* Framework / 3rd-party (quiet neutral stone-slate) */
+  --cat-framework-fill: #4f5968;
+  --cat-framework-ink: #f3f5f8;
+  --cat-framework-dim-fill: #ddd9ce;
+  --cat-framework-dim-ink: #3c4552;
+  --cat-framework-stroke: #cbc5b8;
+
+  /* Diverging diff colors (colour-blind safe) */
+  --diff-regressed-fill: #c2410c;
+  --diff-regressed-soft: #ffedd5;
+  --diff-regressed-ink: #9a3412;
+  --diff-new-fill: #c2410c;
+  --diff-new-soft: #ffedd5;
+  --diff-new-ink: #9a3412;
+  --diff-improved-fill: #0f766e;
+  --diff-improved-soft: #ccfbf1;
+  --diff-improved-ink: #115e59;
+  --diff-removed-fill: #0369a1;
+  --diff-removed-soft: #e0f2fe;
+  --diff-removed-ink: #075985;
+  --diff-unchanged-soft: #e6e1d5;
+  --diff-unchanged-ink: #3f4857;
+
+  /* Blocker severity colors */
+  --sev-moderate: #a16207;
+  --sev-elevated: #c2410c;
+  --sev-critical: #b91c1c;
+  --sev-moderate-bg: #fef3c7;
+  --sev-elevated-bg: #ffedd5;
+  --sev-critical-bg: #fee2e2;
+
+  /* Category chip tokens */
+  --chip-app-bg: #fef3c7;
+  --chip-app-ink: #78350f;
+  --chip-async-bg: #e0f2fe;
+  --chip-async-ink: #0c4a6e;
+  --chip-stdlib-bg: #e2e8f0;
+  --chip-stdlib-ink: #334155;
+  --chip-framework-bg: #e6e1d5;
+  --chip-framework-ink: #3f4857;
+  --chip-thread-bg: #e2e8f0;
+  --chip-thread-ink: #334155;
+
+  --shadow-popover: 0 10px 26px rgba(20, 24, 31, 0.22);
+  --shadow-card: 0 1px 2px rgba(20, 24, 31, 0.05), inset 0 0 0 1px var(--border-hairline);
 }

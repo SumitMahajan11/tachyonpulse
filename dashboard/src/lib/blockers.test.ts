@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  computeBlockerStats,
   formatSourceLocation,
+  getBlockerSeverity,
   parseBlockerJsonl,
   sortBlockerEvents,
 } from "./blockers";
@@ -62,5 +64,47 @@ describe("sortBlockerEvents", () => {
     expect(asc.map((e) => e.duration_ms)).toEqual([50.825, 51.054, 51.251]);
     // Original order preserved
     expect(log.events.map((e) => e.duration_ms)).toEqual([51.054, 50.825, 51.251]);
+  });
+
+  it("computes summary stats and severity tiers (SYNTHETIC fixture)", () => {
+    expect(computeBlockerStats([]).count).toBe(0);
+    const stats = computeBlockerStats([
+      {
+        duration_ms: 25,
+        callback: "a",
+        source_file: "a.py",
+        source_line: 1,
+        timestamp: "2026-01-01T00:00:00Z",
+        thread_id: 1,
+        unwound: false,
+      },
+      {
+        duration_ms: 50,
+        callback: "b",
+        source_file: "b.py",
+        source_line: 2,
+        timestamp: "2026-01-01T00:00:01Z",
+        thread_id: 1,
+        unwound: false,
+      },
+      {
+        duration_ms: 100,
+        callback: "c",
+        source_file: "c.py",
+        source_line: 3,
+        timestamp: "2026-01-01T00:00:02Z",
+        thread_id: 1,
+        unwound: false,
+      },
+    ]);
+    expect(stats.count).toBe(3);
+    expect(stats.maxMs).toBe(100);
+    expect(stats.minMs).toBe(25);
+    expect(stats.meanMs).toBeCloseTo(58.333, 2);
+    expect(stats.p95Ms).toBe(100);
+
+    expect(getBlockerSeverity(25, 20)).toBe("moderate");
+    expect(getBlockerSeverity(50, 20)).toBe("elevated");
+    expect(getBlockerSeverity(80, 20)).toBe("critical");
   });
 });

@@ -1,33 +1,81 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+} from "react";
 import { BlockersPanel } from "./components/BlockersPanel";
+import { ComparePanel } from "./components/ComparePanel";
 import { Flamegraph } from "./components/Flamegraph";
+import {
+  ActivityIcon,
+  DiffIcon,
+  FlameIcon,
+  ListIcon,
+  MoonIcon,
+  SearchIcon,
+  SunIcon,
+  UploadIcon,
+} from "./components/Icons";
+import { ShortcutsModal } from "./components/ShortcutsModal";
+import { TopFunctionsPanel } from "./components/TopFunctionsPanel";
 import { parseBlockerJsonl, type ParsedBlockerLog } from "./lib/blockers";
-import { buildFlameTree, parseFoldedText, type ParsedFoldedProfile } from "./lib/folded";
+import { parseDiffJson, type ParsedSnapshotDiff } from "./lib/diff";
+import {
+  buildFlameTree,
+  parseFoldedText,
+  type ParsedFoldedProfile,
+} from "./lib/folded";
+import { computeTopFunctions } from "./lib/topFunctions";
 
-interface BuiltinSample {
+export type AppView = "flamegraph" | "top-functions" | "blockers" | "compare";
+
+interface BuiltinProfileSample {
   id: string;
   label: string;
   url: string;
   sourcePath: string;
 }
 
-const BUILTIN_SAMPLES: BuiltinSample[] = [
+const BUILTIN_SAMPLES: BuiltinProfileSample[] = [
   {
     id: "day8",
-    label: "day8-raw.folded (sync/block)",
+    label: "day8-raw (sync/block)",
     url: "/samples/day8-raw.folded",
     sourcePath: "benchmarks/results/day8-raw.folded",
   },
   {
     id: "day11-async",
-    label: "day11-async.folded (async tasks)",
+    label: "day11-async (async)",
     url: "/samples/day11-async.folded",
     sourcePath: "benchmarks/results/day11-async.folded",
+  },
+  {
+    id: "day15-agg",
+    label: "day15-agg (aggregated)",
+    url: "/samples/day15-aggregated.folded",
+    sourcePath: "benchmarks/results/day15-aggregated.folded",
+  },
+  {
+    id: "day16-before",
+    label: "day16-before (base)",
+    url: "/samples/day16-before.folded",
+    sourcePath: "benchmarks/results/day16-before.folded",
+  },
+  {
+    id: "day16-after",
+    label: "day16-after (+block)",
+    url: "/samples/day16-after.folded",
+    sourcePath: "benchmarks/results/day16-after.folded",
   },
 ];
 
 const DEFAULT_BLOCKERS_URL = "/samples/mid-review-blockers-20ms.jsonl";
 const DEFAULT_BLOCKERS_LABEL = "benchmarks/results/mid-review-blockers-20ms.jsonl";
+const DEFAULT_DIFF_SELF_URL = "/samples/day16-diff.json";
+const DEFAULT_DIFF_CUM_URL = "/samples/day16-diff-cumulative.json";
 
 type Theme = "dark" | "light";
 
@@ -48,7 +96,14 @@ function getInitialTheme(): Theme {
 
 export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
+  const [activeView, setActiveView] = useState<AppView>("flamegraph");
+  const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
+  const [toast, setToast] = useState<string | null>(null);
+
   const [selectedSampleId, setSelectedSampleId] = useState<string>(BUILTIN_SAMPLES[0].id);
   const [profile, setProfile] = useState<ParsedFoldedProfile | null>(null);
   const [sourceName, setSourceName] = useState<string>("");
@@ -57,11 +112,27 @@ export function App() {
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState<boolean>(false);
+  const [externalFocusQuery, setExternalFocusQuery] = useState<string | null>(null);
 
   const [blockerLog, setBlockerLog] = useState<ParsedBlockerLog | null>(null);
   const [blockerSource, setBlockerSource] = useState<string>("");
   const [blockerLoading, setBlockerLoading] = useState<boolean>(false);
   const [blockerError, setBlockerError] = useState<string | null>(null);
+
+  const [selfDiff, setSelfDiff] = useState<ParsedSnapshotDiff | null>(null);
+  const [cumulativeDiff, setCumulativeDiff] = useState<ParsedSnapshotDiff | null>(null);
+  const [diffLoading, setDiffLoading] = useState<boolean>(false);
+  const [diffError, setDiffError] = useState<string | null>(null);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+    }, 2600);
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -72,21 +143,60 @@ export function App() {
     }
   }, [theme]);
 
-  const loadFoldedText = useCallback((text: string, label: string) => {
-    const parsed = parseFoldedText(text);
-    if (parsed.entries.length === 0) {
-      setProfile(null);
-      setSourceName(label);
-      setError(
-        `No valid folded-stack entries found in "${label}"` +
-          (parsed.skippedLines > 0 ? ` (${parsed.skippedLines} malformed lines skipped).` : "."),
-      );
-      return;
-    }
-    setError(null);
-    setProfile(parsed);
-    setSourceName(label);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if (event.key === "?" && !isTyping) {
+        event.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+        return;
+      }
+      if (event.key === "/" && !isTyping) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+      if (!isTyping && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (event.key === "1") setActiveView("flamegraph");
+        if (event.key === "2") setActiveView("top-functions");
+        if (event.key === "3") setActiveView("blockers");
+        if (event.key === "4") setActiveView("compare");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  const loadFoldedText = useCallback(
+    (text: string, label: string, notify = false) => {
+      const parsed = parseFoldedText(text);
+      if (parsed.entries.length === 0) {
+        setProfile(null);
+        setSourceName(label);
+        setError(
+          `No valid folded-stack entries found in "${label}"` +
+            (parsed.skippedLines > 0
+              ? ` (${parsed.skippedLines} malformed lines skipped).`
+              : "."),
+        );
+        return;
+      }
+      setError(null);
+      setProfile(parsed);
+      setSourceName(label);
+      if (notify) {
+        showToast(`Loaded ${label} (${parsed.totalSamples.toLocaleString()} samples)`);
+      }
+    },
+    [showToast],
+  );
 
   const handleLoadSample = useCallback(
     async (sampleId: string) => {
@@ -132,18 +242,71 @@ export function App() {
     }
   }, []);
 
+  const handleLoadDiffSamples = useCallback(async () => {
+    setDiffLoading(true);
+    setDiffError(null);
+    try {
+      const [selfRes, cumRes] = await Promise.all([
+        fetch(DEFAULT_DIFF_SELF_URL),
+        fetch(DEFAULT_DIFF_CUM_URL),
+      ]);
+      if (!selfRes.ok) {
+        throw new Error(`HTTP ${selfRes.status} loading ${DEFAULT_DIFF_SELF_URL}`);
+      }
+      const selfText = await selfRes.text();
+      setSelfDiff(parseDiffJson(selfText));
+      if (cumRes.ok) {
+        const cumText = await cumRes.text();
+        setCumulativeDiff(parseDiffJson(cumText));
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setDiffError(`Failed to load snapshot diff: ${message}`);
+    } finally {
+      setDiffLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void handleLoadSample(BUILTIN_SAMPLES[0].id);
     void handleLoadBlockersSample();
-  }, [handleLoadSample, handleLoadBlockersSample]);
+    void handleLoadDiffSamples();
+  }, [handleLoadSample, handleLoadBlockersSample, handleLoadDiffSamples]);
+
+  const handleBlockerFile = useCallback(
+    async (file: File) => {
+      setBlockerLoading(true);
+      setBlockerError(null);
+      try {
+        const text = await file.text();
+        const parsed = parseBlockerJsonl(text);
+        setBlockerLog(parsed);
+        setBlockerSource(file.name);
+        setActiveView("blockers");
+        showToast(`Loaded ${parsed.events.length} blocker events from ${file.name}`);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setBlockerLog(null);
+        setBlockerError(`Failed to read "${file.name}": ${message}`);
+      } finally {
+        setBlockerLoading(false);
+      }
+    },
+    [showToast],
+  );
 
   const handleFile = useCallback(
     async (file: File) => {
+      if (file.name.toLowerCase().endsWith(".jsonl")) {
+        await handleBlockerFile(file);
+        return;
+      }
       setLoading(true);
       setError(null);
       try {
         const text = await file.text();
-        loadFoldedText(text, file.name);
+        loadFoldedText(text, file.name, true);
+        setActiveView("flamegraph");
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         setProfile(null);
@@ -152,24 +315,8 @@ export function App() {
         setLoading(false);
       }
     },
-    [loadFoldedText],
+    [handleBlockerFile, loadFoldedText],
   );
-
-  const handleBlockerFile = useCallback(async (file: File) => {
-    setBlockerLoading(true);
-    setBlockerError(null);
-    try {
-      const text = await file.text();
-      setBlockerLog(parseBlockerJsonl(text));
-      setBlockerSource(file.name);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setBlockerLog(null);
-      setBlockerError(`Failed to read "${file.name}": ${message}`);
-    } finally {
-      setBlockerLoading(false);
-    }
-  }, []);
 
   const handleDrop = useCallback(
     (event: DragEvent<HTMLDivElement>) => {
@@ -194,33 +341,94 @@ export function App() {
     });
   }, [profile, hideThreadRoots]);
 
+  const topFunctionRows = useMemo(() => {
+    if (!profile) {
+      return [];
+    }
+    return computeTopFunctions(profile);
+  }, [profile]);
+
   const toggleTheme = () => {
     setTheme((prev) => (prev === "dark" ? "light" : "dark"));
   };
 
+  const handleJumpToFlamegraph = useCallback((funcName: string) => {
+    setActiveView("flamegraph");
+    setExternalFocusQuery(funcName);
+  }, []);
+
+  const navItems: Array<{ id: AppView; label: string; icon: React.ReactNode; keyHint: string }> = [
+    { id: "flamegraph", label: "Flamegraph", icon: <FlameIcon />, keyHint: "1" },
+    { id: "top-functions", label: "Top functions", icon: <ListIcon />, keyHint: "2" },
+    { id: "blockers", label: "Blockers", icon: <ActivityIcon />, keyHint: "3" },
+    { id: "compare", label: "Compare", icon: <DiffIcon />, keyHint: "4" },
+  ];
+
+  const activeDatasetLabel =
+    activeView === "blockers"
+      ? blockerSource || "No blocker log"
+      : activeView === "compare"
+        ? "day16-before.folded vs day16-after.folded"
+        : sourceName || "No profile loaded";
+
   return (
-    <div className="app-shell">
-      <header className="app-header">
-        <div className="brand-block">
-          <div className="brand-row">
-            <h1 className="app-title">TachyonPulse</h1>
-            {sourceName && (
-              <span className="loaded-file-pill" title={sourceName}>
-                {sourceName}
-              </span>
-            )}
+    <div
+      className="app-frame"
+      onDragOver={(event) => {
+        event.preventDefault();
+        setIsDragging(true);
+      }}
+      onDragLeave={(event) => {
+        if (event.currentTarget === event.target) {
+          setIsDragging(false);
+        }
+      }}
+      onDrop={handleDrop}
+    >
+      {/* Sticky top bar */}
+      <header className="topbar">
+        <div className="topbar-left">
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true" />
+            <h1 className="brand-name">TachyonPulse</h1>
           </div>
-          <p className="app-subtitle">
-            Static folded-stack flamegraph and event-loop blocker viewer. All parsing runs locally.
-          </p>
+          <span className="dataset-pill" title={activeDatasetLabel}>
+            {activeDatasetLabel.split(/[\\/]/).pop()}
+          </span>
         </div>
 
-        <div className="header-actions">
+        <div className="topbar-center">
+          <div className="search-box">
+            <SearchIcon size={15} className="search-icon" />
+            <input
+              ref={searchInputRef}
+              id="frame-search"
+              type="search"
+              className="search-input"
+              placeholder="Search functions or files... (/)"
+              aria-label="Search functions or files"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="search-clear"
+                onClick={() => setSearchQuery("")}
+                aria-label="Clear search"
+              >
+                ×
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="topbar-right">
           <input
             ref={fileInputRef}
             id="folded-file-input"
             type="file"
-            accept=".folded,.txt"
+            accept=".folded,.jsonl,.txt"
             className="file-input-hidden"
             onChange={(event) => {
               const file = event.target.files?.[0];
@@ -232,219 +440,240 @@ export function App() {
           />
           <button
             type="button"
-            className="btn"
+            className="btn btn-compact"
             onClick={() => fileInputRef.current?.click()}
             disabled={loading}
           >
-            Open .folded
+            <UploadIcon size={14} />
+            <span className="hide-xs">Open file</span>
           </button>
           <button
             type="button"
-            className="btn"
+            className="btn-icon"
+            onClick={() => setShortcutsOpen(true)}
+            aria-label="Keyboard shortcuts help"
+            title="Keyboard shortcuts (?)"
+          >
+            <span className="kbd-btn-glyph">?</span>
+          </button>
+          <button
+            type="button"
+            className="btn-icon"
             onClick={toggleTheme}
             aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
             aria-pressed={theme === "light"}
+            title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
           >
-            {theme === "dark" ? "Light theme" : "Dark theme"}
+            {theme === "dark" ? <SunIcon /> : <MoonIcon />}
           </button>
         </div>
       </header>
 
-      <section className="summary-grid" aria-label="Profile summary">
-        <div className="summary-card">
-          <div className="summary-label">Total samples</div>
-          <div className="summary-value">
-            {profile ? profile.totalSamples.toLocaleString() : "—"}
+      {/* Main app layout: left nav rail + content */}
+      <div className="app-body">
+        <nav className="sidebar" aria-label="Dashboard views">
+          <div className="nav-list" role="tablist">
+            {navItems.map((item) => {
+              const active = activeView === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={active ? "nav-item nav-item-active" : "nav-item"}
+                  onClick={() => setActiveView(item.id)}
+                >
+                  <span className="nav-icon">{item.icon}</span>
+                  <span className="nav-label">{item.label}</span>
+                  <span className="nav-key" aria-hidden="true">
+                    {item.keyHint}
+                  </span>
+                </button>
+              );
+            })}
           </div>
-        </div>
-        <div className="summary-card">
-          <div className="summary-label">Unique functions</div>
-          <div className="summary-value">
-            {profile ? profile.uniqueFunctions.toLocaleString() : "—"}
-          </div>
-        </div>
-        <div className="summary-card">
-          <div className="summary-label">Threads</div>
-          <div className="summary-value">
-            {profile ? profile.threadCount.toLocaleString() : "—"}
-          </div>
-        </div>
-        <div className="summary-card">
-          <div className="summary-label">Async tasks</div>
-          <div className="summary-value summary-value-accent">
-            {profile ? (profile.hasAsyncFrames ? `${profile.asyncTaskCount} present` : "0 (sync)") : "—"}
-          </div>
-        </div>
-        <div className="summary-card">
-          <div className="summary-label">Skipped lines</div>
-          <div
-            className={
-              profile && profile.skippedLines > 0
-                ? "summary-value summary-value-danger"
-                : "summary-value"
-            }
-          >
-            {profile ? profile.skippedLines.toLocaleString() : "—"}
-          </div>
-        </div>
-      </section>
 
-      <section className="toolbar" aria-label="Flamegraph controls">
-        <div className="toolbar-group">
-          <label className="control-label" htmlFor="sample-selector">
-            Sample
-          </label>
-          <select
-            id="sample-selector"
-            className="select-input"
-            value={selectedSampleId}
-            onChange={(event) => void handleLoadSample(event.target.value)}
-            disabled={loading}
-          >
-            {BUILTIN_SAMPLES.map((sample) => (
-              <option key={sample.id} value={sample.id}>
-                {sample.label}
-              </option>
-            ))}
-          </select>
-
-          <label className="control-label" htmlFor="frame-search">
-            Filter
-          </label>
-          <input
-            id="frame-search"
-            type="search"
-            className="search-input"
-            placeholder="e.g. _cpu_burn or Task-1"
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            disabled={!profile}
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              className="btn btn-compact"
-              onClick={() => setSearchQuery("")}
+          <div className="sidebar-section">
+            <label className="sidebar-label" htmlFor="sample-selector">
+              Profile dataset
+            </label>
+            <select
+              id="sample-selector"
+              className="select-input select-full"
+              value={selectedSampleId}
+              onChange={(event) => {
+                void handleLoadSample(event.target.value);
+                if (activeView === "compare" || activeView === "blockers") {
+                  setActiveView("flamegraph");
+                }
+              }}
+              disabled={loading}
             >
-              Clear
-            </button>
+              {BUILTIN_SAMPLES.map((sample) => (
+                <option key={sample.id} value={sample.id}>
+                  {sample.label}
+                </option>
+              ))}
+            </select>
+
+            <label className="toggle-label sidebar-toggle">
+              <input
+                type="checkbox"
+                checked={hideThreadRoots}
+                onChange={(event) => setHideThreadRoots(event.target.checked)}
+                disabled={!profile || !profile.hasThreadRoots}
+              />
+              <span>Hide thread roots</span>
+            </label>
+          </div>
+
+          <div className="sidebar-footer">
+            Drop any <code>.folded</code> or <code>.jsonl</code> file anywhere to inspect locally.
+          </div>
+        </nav>
+
+        <main className="main-content">
+          {/* Status strip */}
+          <div className="status-strip" aria-label="Loaded dataset status">
+            <div className="status-meta">
+              <span className="status-key">Dataset</span>
+              <code className="status-val">{activeDatasetLabel}</code>
+            </div>
+            {profile && (activeView === "flamegraph" || activeView === "top-functions") && (
+              <div className="status-stats">
+                <span>
+                  <strong>{profile.totalSamples.toLocaleString()}</strong> samples
+                </span>
+                <span>
+                  <strong>{profile.uniqueFunctions.toLocaleString()}</strong> functions
+                </span>
+                <span>
+                  <strong>{profile.threadCount}</strong>{" "}
+                  {profile.threadCount === 1 ? "thread" : "threads"}
+                </span>
+                {profile.hasAsyncFrames && (
+                  <span className="status-async">
+                    <strong>{profile.asyncTaskCount}</strong> async tasks
+                  </span>
+                )}
+              </div>
+            )}
+            {activeView === "blockers" && blockerLog && (
+              <div className="status-stats">
+                <span>
+                  <strong>{blockerLog.events.length}</strong> events
+                </span>
+                <span>
+                  max <strong>{blockerLog.maxDurationMs.toFixed(1)} ms</strong>
+                </span>
+              </div>
+            )}
+            {activeView === "compare" && selfDiff && (
+              <div className="status-stats">
+                <span>
+                  <strong>{selfDiff.total_functions}</strong> functions compared
+                </span>
+                <span>
+                  {selfDiff.before.total_samples} → {selfDiff.after.total_samples} samples
+                </span>
+              </div>
+            )}
+          </div>
+
+          {error && (
+            <div className="notice-error" role="alert">
+              {error}
+            </div>
           )}
-        </div>
 
-        <div className="toolbar-group">
-          <label className="toggle-label">
-            <input
-              type="checkbox"
-              checked={hideThreadRoots}
-              onChange={(event) => setHideThreadRoots(event.target.checked)}
-              disabled={!profile || !profile.hasThreadRoots}
+          {profile && profile.skippedLines > 0 && activeView !== "compare" && activeView !== "blockers" && (
+            <div className="notice-warn" role="status">
+              Skipped {profile.skippedLines} malformed or count-only{" "}
+              {profile.skippedLines === 1 ? "line" : "lines"} while parsing {sourceName}.
+            </div>
+          )}
+
+          {activeView === "flamegraph" &&
+            (profile && tree ? (
+              <Flamegraph
+                root={tree}
+                searchQuery={searchQuery}
+                onNotify={showToast}
+                externalFocusQuery={externalFocusQuery}
+                onClearExternalFocus={() => setExternalFocusQuery(null)}
+              />
+            ) : (
+              <div className="empty-state">
+                <p className="empty-state-title">
+                  {loading ? "Loading folded-stack profile..." : "No profile loaded"}
+                </p>
+                <p className="empty-state-body">
+                  Drop a <code>.folded</code> file here, open one from disk, or choose a built-in
+                  sample in the sidebar.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => void handleLoadSample(selectedSampleId)}
+                  disabled={loading}
+                >
+                  Load sample
+                </button>
+              </div>
+            ))}
+
+          {activeView === "top-functions" && (
+            <TopFunctionsPanel
+              rows={topFunctionRows}
+              totalSamples={profile?.totalSamples ?? 0}
+              searchQuery={searchQuery}
+              onJumpToFlamegraph={handleJumpToFlamegraph}
             />
-            Hide thread roots (tid:NNN)
-          </label>
-        </div>
-      </section>
+          )}
 
-      {error && (
-        <div className="notice-error" role="alert">
-          {error}
-        </div>
-      )}
+          {activeView === "blockers" && (
+            <BlockersPanel
+              log={blockerLog}
+              sourceName={blockerSource}
+              loading={blockerLoading}
+              error={blockerError}
+              onLoadSample={() => void handleLoadBlockersSample()}
+              onOpenFile={(file) => void handleBlockerFile(file)}
+            />
+          )}
 
-      {profile && profile.skippedLines > 0 && (
-        <div className="notice-warn" role="status">
-          Skipped {profile.skippedLines} malformed or count-only{" "}
-          {profile.skippedLines === 1 ? "line" : "lines"} while parsing {sourceName}.
-        </div>
-      )}
-
-      <div className="legend-bar">
-        <div className="legend" aria-label="Frame color legend">
-          <span className="legend-item">
-            <span className="legend-swatch swatch-sync" aria-hidden="true" />
-            Sync frame
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch swatch-async" aria-hidden="true" />
-            Async task (&lt;task&gt;:Task-N:0)
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch swatch-thread" aria-hidden="true" />
-            Thread root (tid:NNN)
-          </span>
-          <span className="legend-item">
-            <span className="legend-swatch swatch-match" aria-hidden="true" />
-            Search match
-          </span>
-        </div>
-        <span className="hint-text">Drop any .folded file onto the panel to inspect it.</span>
+          {activeView === "compare" && (
+            <ComparePanel
+              selfDiff={selfDiff}
+              cumulativeDiff={cumulativeDiff}
+              loading={diffLoading}
+              error={diffError}
+              searchQuery={searchQuery}
+            />
+          )}
+        </main>
       </div>
 
-      {profile && tree ? (
-        <main
-          className={isDragging ? "flamegraph-panel flamegraph-panel-drag" : "flamegraph-panel"}
-          onDragOver={(event) => {
-            event.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
-        >
-          <Flamegraph root={tree} searchQuery={searchQuery} />
-        </main>
-      ) : (
-        <main
-          className={isDragging ? "dropzone dropzone-active" : "dropzone"}
-          onDragOver={(event) => {
-            event.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
-        >
-          <p className="dropzone-heading">
-            {loading ? "Loading folded-stack profile..." : "No profile loaded"}
-          </p>
-          <p className="dropzone-body">
-            Drop a <code>.folded</code> file here, open one from disk, or choose a bundled sample
-            above.
-          </p>
-          <div className="toolbar-group" style={{ justifyContent: "center" }}>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={loading}
-            >
-              Choose .folded file
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => void handleLoadSample(selectedSampleId)}
-              disabled={loading}
-            >
-              Load sample
-            </button>
+      {/* Global drag-and-drop overlay */}
+      {isDragging && (
+        <div className="drop-overlay" aria-live="polite">
+          <div className="drop-overlay-card">
+            <UploadIcon size={28} />
+            <p className="drop-overlay-title">Drop to inspect locally</p>
+            <p className="drop-overlay-sub">Supports .folded stack profiles and .jsonl blocker logs</p>
           </div>
-        </main>
+        </div>
       )}
 
-      <BlockersPanel
-        log={blockerLog}
-        sourceName={blockerSource}
-        loading={blockerLoading}
-        error={blockerError}
-        onLoadSample={() => void handleLoadBlockersSample()}
-        onOpenFile={(file) => void handleBlockerFile(file)}
-      />
+      {/* Toast notification */}
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
 
-      <footer className="app-footer">
-        <span>
-          Bundled samples: <code>day8-raw.folded</code>, <code>day11-async.folded</code>,{" "}
-          <code>mid-review-blockers-20ms.jsonl</code>.
-        </span>
-        <span>Zero runtime CDN dependencies. Static local view only.</span>
-      </footer>
+      <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </div>
   );
 }

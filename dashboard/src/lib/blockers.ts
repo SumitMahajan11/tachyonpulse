@@ -160,3 +160,56 @@ export function formatTimestamp(raw: string): string {
   }
   return parsed.toISOString().replace("T", " ").replace("Z", "");
 }
+
+export interface BlockerStats {
+  count: number;
+  minMs: number;
+  maxMs: number;
+  meanMs: number;
+  p95Ms: number;
+  totalMs: number;
+}
+
+/**
+ * Compute summary statistics (count, min, max, mean, p95, total) for blocker events.
+ * Returns zeros when `events` is empty.
+ */
+export function computeBlockerStats(events: BlockerEvent[]): BlockerStats {
+  if (events.length === 0) {
+    return {
+      count: 0,
+      minMs: 0,
+      maxMs: 0,
+      meanMs: 0,
+      p95Ms: 0,
+      totalMs: 0,
+    };
+  }
+  const durations = events.map((e) => e.duration_ms).sort((a, b) => a - b);
+  const count = durations.length;
+  const totalMs = durations.reduce((acc, v) => acc + v, 0);
+  const p95Index = Math.min(count - 1, Math.max(0, Math.ceil(count * 0.95) - 1));
+  return {
+    count,
+    minMs: durations[0],
+    maxMs: durations[count - 1],
+    meanMs: totalMs / count,
+    p95Ms: durations[p95Index],
+    totalMs,
+  };
+}
+
+export type BlockerSeverity = "moderate" | "elevated" | "critical";
+
+/**
+ * Map a blocker duration to a visual severity tier relative to the threshold (default 20 ms).
+ */
+export function getBlockerSeverity(durationMs: number, thresholdMs = 20): BlockerSeverity {
+  if (durationMs >= thresholdMs * 3.5) {
+    return "critical";
+  }
+  if (durationMs >= thresholdMs * 2.2) {
+    return "elevated";
+  }
+  return "moderate";
+}
