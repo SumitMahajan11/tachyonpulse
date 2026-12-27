@@ -207,6 +207,55 @@ All figures below are verbatim from [reports/mid-review/overhead.md](../reports/
 
 ---
 
+## Live mode (Day 17 — WebSocket streaming)
+
+Stream cumulative profiling snapshots directly to the redesigned dashboard over localhost WebSocket (`ws://127.0.0.1:8765/ws`). Both ports `8000` and `8765` must be free before starting.
+
+**Terminal 1 — Start `target_app` and note the real child Python PID:**
+
+```powershell
+cd D:\Projects\TachyonPulse-repo
+.\.venv\Scripts\python.exe -m target_app.run
+```
+
+**Terminal 2 — Start the WebSocket streaming server (replace `<PID>` with the PID printed above):**
+
+```powershell
+cd D:\Projects\TachyonPulse-repo
+.\.venv\Scripts\python.exe -m profiler.server <PID> --port 8765 --interval 1.0 --rate 100
+```
+
+Add `--async-aware` to include `<task>:Task-N:0` coroutine frames.
+
+**Terminal 3 — Drive reproducible `/cpu` and `/block` load:**
+
+```powershell
+while ($true) {
+    Invoke-RestMethod -Uri "http://127.0.0.1:8000/cpu?iterations=250000" | Out-Null
+    Invoke-RestMethod -Uri "http://127.0.0.1:8000/block?duration_ms=50" | Out-Null
+}
+```
+
+**Terminal 4 — Start the dashboard and connect:**
+
+```powershell
+cd D:\Projects\TachyonPulse-repo\dashboard
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`, click **Live stream** in the sidebar, keep `ws://127.0.0.1:8765/ws` (or edit if you used another port), and click **Connect**.
+
+- While the target runs: the pill reads `live`, sample count increases, and Flamegraph / Top functions update on each snapshot.
+- If the target exits: the server sends `{"type":"ended","reason":"target_exited",...}` and keeps serving the last snapshot; the pill reads `ended`.
+- If the server is stopped or unreachable: the pill reads `error` with a message to start `profiler.server`.
+
+**Fallback screenshots:**
+- `reports/mid-review/screenshots-v2/live-connected.png`
+- `reports/mid-review/screenshots-v2/live-ended.png`
+- `reports/mid-review/screenshots-v2/live-error.png`
+
+---
+
 ## Cleanup
 
 Stop `target_app` (Ctrl+C in Terminal 1, or kill the PID) and remove temporary files:

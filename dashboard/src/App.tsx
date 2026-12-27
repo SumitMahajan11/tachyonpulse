@@ -9,6 +9,7 @@ import {
 import { BlockersPanel } from "./components/BlockersPanel";
 import { ComparePanel } from "./components/ComparePanel";
 import { Flamegraph } from "./components/Flamegraph";
+import { LivePanel } from "./components/LivePanel";
 import {
   ActivityIcon,
   DiffIcon,
@@ -28,6 +29,13 @@ import {
   parseFoldedText,
   type ParsedFoldedProfile,
 } from "./lib/folded";
+import {
+  createInitialStreamState,
+  DEFAULT_STREAM_URL,
+  snapshotToProfile,
+  streamReducer,
+  type StreamSessionState,
+} from "./lib/stream";
 import { computeTopFunctions } from "./lib/topFunctions";
 
 export type AppView = "flamegraph" | "top-functions" | "blockers" | "compare";
@@ -98,6 +106,8 @@ export function App() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const expectedCloseRef = useRef<boolean>(false);
 
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [activeView, setActiveView] = useState<AppView>("flamegraph");
@@ -123,6 +133,12 @@ export function App() {
   const [cumulativeDiff, setCumulativeDiff] = useState<ParsedSnapshotDiff | null>(null);
   const [diffLoading, setDiffLoading] = useState<boolean>(false);
   const [diffError, setDiffError] = useState<string | null>(null);
+
+  const [dataSourceMode, setDataSourceMode] = useState<"file" | "live">("file");
+  const [streamUrl, setStreamUrl] = useState<string>(DEFAULT_STREAM_URL);
+  const [streamState, setStreamState] = useState<StreamSessionState>(
+    createInitialStreamState,
+  );
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -273,6 +289,93 @@ export function App() {
     void handleLoadDiffSamples();
   }, [handleLoadSample, handleLoadBlockersSample, handleLoadDiffSamples]);
 
+  const closeActiveSocket = useCallback((expected: boolean) => {
+    expectedCloseRef.current = expected;
+    const socket = wsRef.current;
+    wsRef.current = null;
+    if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+      socket.close();
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      closeActiveSocket(true);
+    };
+  }, [closeActiveSocket]);
+
+  const handleDisconnectLive = useCallback(() => {
+    closeActiveSocket(true);
+    setStreamState((prev) => streamReducer(prev, { type: "disconnect_requested" }));
+  }, [closeActiveSocket]);
+
+  const handleConnectLive = useCallback(() => {
+    const targetUrl = streamUrl.trim();
+    if (!targetUrl) {
+      return;
+    }
+    closeActiveSocket(true);
+    expectedCloseRef.current = false;
+    setDataSourceMode("live");
+    setError(null);
+    setStreamState((prev) => streamReducer(prev, { type: "connect_requested" }));
+
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(targetUrl);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setStreamState((prev) =>
+        streamReducer(prev, {
+          type: "socket_error",
+          message: `Could not open WebSocket "${targetUrl}": ${message}`,
+        }),
+      );
+      return;
+    }
+
+    wsRef.current = socket;
+
+    socket.onmessage = (event) => {
+      if (typeof event.data !== "string") {
+        return;
+      }
+      setStreamState((prev) =>
+        streamReducer(prev, { type: "raw_frame", data: event.data }),
+      );
+    };
+
+    socket.onerror = () => {
+      setStreamState((prev) =>
+        streamReducer(prev, {
+          type: "socket_error",
+          message: `Cannot connect to ${targetUrl}. Start profiler.server first and try again.`,
+        }),
+      );
+    };
+
+    socket.onclose = () => {
+      if (wsRef.current === socket) {
+        wsRef.current = null;
+      }
+      const expected = expectedCloseRef.current;
+      expectedCloseRef.current = false;
+      setStreamState((prev) =>
+        streamReducer(prev, { type: "socket_closed", expected }),
+      );
+    };
+  }, [closeActiveSocket, streamUrl]);
+
+  // Feed every live snapshot into the exact same ParsedFoldedProfile pipeline.
+  useEffect(() => {
+    if (dataSourceMode !== "live" || !streamState.lastSnapshot) {
+      return;
+    }
+    const nextProfile = snapshotToProfile(streamState.lastSnapshot);
+    setProfile(nextProfile);
+    setSourceName(`live: ${streamUrl.trim()}`);
+  }, [dataSourceMode, streamState.lastSnapshot, streamUrl]);
+
   const handleBlockerFile = useCallback(
     async (file: File) => {
       setBlockerLoading(true);
@@ -369,7 +472,9 @@ export function App() {
       ? blockerSource || "No blocker log"
       : activeView === "compare"
         ? "day16-before.folded vs day16-after.folded"
-        : sourceName || "No profile loaded";
+        : dataSourceMode === "live"
+          ? `Live · ${streamUrl.trim()}`
+          : sourceName || "No profile loaded";
 
   return (
     <div
@@ -495,6 +600,24 @@ export function App() {
           </div>
 
           <div className="sidebar-section">
+            <label className="sidebar-label">Data source</label>
+            <button
+              type="button"
+              className={
+                dataSourceMode === "live"
+                  ? "btn btn-primary btn-compact sidebar-live-btn"
+                  : "btn btn-compact sidebar-live-btn"
+              }
+              onClick={() => {
+                setDataSourceMode("live");
+                if (activeView === "compare" || activeView === "blockers") {
+                  setActiveView("flamegraph");
+                }
+              }}
+            >
+              Live stream
+            </button>
+
             <label className="sidebar-label" htmlFor="sample-selector">
               Profile dataset
             </label>
@@ -503,6 +626,8 @@ export function App() {
               className="select-input select-full"
               value={selectedSampleId}
               onChange={(event) => {
+                handleDisconnectLive();
+                setDataSourceMode("file");
                 void handleLoadSample(event.target.value);
                 if (activeView === "compare" || activeView === "blockers") {
                   setActiveView("flamegraph");
@@ -594,6 +719,16 @@ export function App() {
             </div>
           )}
 
+          {dataSourceMode === "live" && (
+            <LivePanel
+              url={streamUrl}
+              onUrlChange={setStreamUrl}
+              state={streamState}
+              onConnect={handleConnectLive}
+              onDisconnect={handleDisconnectLive}
+            />
+          )}
+
           {activeView === "flamegraph" &&
             (profile && tree ? (
               <Flamegraph
@@ -602,6 +737,7 @@ export function App() {
                 onNotify={showToast}
                 externalFocusQuery={externalFocusQuery}
                 onClearExternalFocus={() => setExternalFocusQuery(null)}
+                preserveViewOnUpdate={dataSourceMode === "live"}
               />
             ) : (
               <div className="empty-state">

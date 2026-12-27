@@ -18,6 +18,7 @@ export interface FlamegraphProps {
   onNotify?: (message: string) => void;
   externalFocusQuery?: string | null;
   onClearExternalFocus?: () => void;
+  preserveViewOnUpdate?: boolean;
 }
 
 interface EnrichedNode extends FlameNode {
@@ -199,6 +200,7 @@ export function Flamegraph({
   onNotify,
   externalFocusQuery,
   onClearExternalFocus,
+  preserveViewOnUpdate = false,
 }: FlamegraphProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -211,18 +213,25 @@ export function Flamegraph({
   const [highlightFuncName, setHighlightFuncName] = useState<string | null>(null);
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
 
-  useEffect(() => {
-    setZoomId(null);
-    setSelectedId(null);
-    setPinnedId(null);
-    setHighlightFuncName(null);
-    setTooltip(null);
-  }, [root]);
-
   const { tree: enrichedRoot, totalCollapsed } = useMemo(
     () => buildEnrichedTree(root, focusOnMyCode),
     [root, focusOnMyCode],
   );
+
+  useEffect(() => {
+    if (!preserveViewOnUpdate) {
+      setZoomId(null);
+      setSelectedId(null);
+      setPinnedId(null);
+      setHighlightFuncName(null);
+      setTooltip(null);
+      return;
+    }
+    setZoomId((prev) => (prev && findEnrichedById(enrichedRoot, prev) ? prev : null));
+    setSelectedId((prev) => (prev && findEnrichedById(enrichedRoot, prev) ? prev : null));
+    setPinnedId((prev) => (prev && findEnrichedById(enrichedRoot, prev) ? prev : null));
+    setTooltip(null);
+  }, [enrichedRoot, preserveViewOnUpdate]);
 
   useEffect(() => {
     if (!externalFocusQuery) {
