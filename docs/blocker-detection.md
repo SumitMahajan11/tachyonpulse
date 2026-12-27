@@ -156,3 +156,20 @@ not block):
 - **Single `sys.monitoring` tool slot:** Each active detector occupies one of
   Python's 4 tool IDs (`PROFILER_ID` by default); if all tool IDs are already
   claimed, installation raises `BlockerDetectorError`.
+
+## Known limitation
+
+An orphaned `target_app.run` process left bound to `127.0.0.1:8000` can cause
+the blocker integration tests to report spurious `<_asyncio.FutureIter>` events
+(for example `21.9–40.7 ms` with `source_file: null`) and miss `/block` events,
+because the test harness health check connects to the stale process while
+`sys.remote_exec` injects into the newly spawned child process. On a clean
+port `8000`, the strict negative control (`assert read_blocker_events(out_file) == []`
+at the `20.0` ms threshold) passed 10/10 runs with zero false positives.
+
+## Running tests
+
+Ensure nothing else is listening on port `8000` before running
+`pytest -q tests/test_blocker.py` (for example, check with
+`netstat -ano | findstr :8000`). The test harness fails fast with a clear error
+if port `8000` is already in use.

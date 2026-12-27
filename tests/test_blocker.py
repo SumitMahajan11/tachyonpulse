@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -20,10 +21,25 @@ from profiler.blocker import (
 )
 
 BASE_URL = "http://127.0.0.1:8000"
+TARGET_HOST = "127.0.0.1"
+TARGET_PORT = 8000
+
+
+def _assert_port_free(host: str, port: int) -> None:
+    """Fail fast if another process is already accepting connections on host:port."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.settimeout(0.25)
+        if sock.connect_ex((host, port)) == 0:
+            raise RuntimeError(
+                f"Port {port} on {host} is already in use. "
+                "Stop the existing process (e.g., an orphaned target_app.run) "
+                "before running blocker tests."
+            )
 
 
 def _start_target_app() -> tuple[subprocess.Popen[str], int]:
     """Start target_app as a subprocess and return (process, real_python_pid)."""
+    _assert_port_free(TARGET_HOST, TARGET_PORT)
     proc = subprocess.Popen(
         [sys.executable, "-m", "target_app.run"],
         stdout=subprocess.PIPE,
@@ -257,3 +273,13 @@ def test_cli_help_lists_blocker_options() -> None:
     assert proc.returncode == 0
     for flag in ("--detect-blockers", "--block-threshold-ms", "--blocker-output"):
         assert flag in proc.stdout
+
+
+def test_port_guard_fails_fast_when_port_in_use() -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        bound_port = listener.getsockname()[1]
+
+        with pytest.raises(RuntimeError, match=f"Port {bound_port} on 127.0.0.1 is already in use"):
+            _assert_port_free("127.0.0.1", bound_port)
