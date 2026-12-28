@@ -142,7 +142,7 @@ tid:23124;<task>:Task-5:0;windows_events.py:IocpProactor.accept.<locals>.accept_
 Get-Content $blockerFile
 ```
 
-**Expected output (excerpt from live run):**
+**Expected output (excerpt from live run — `cpu` only appears if `/cpu` exceeds the 20 ms threshold on that run):**
 
 ```json
 {"duration_ms":40.703,"callback":"cpu","source_file":"D:\\Projects\\TachyonPulse-repo\\target_app\\main.py","source_line":75,"timestamp":"2026-12-25T09:31:32.274198+00:00","thread_id":23124,"unwound":false}
@@ -258,9 +258,9 @@ Open `http://127.0.0.1:5173`, click **Live stream** in the sidebar, keep `ws://1
 
 ## Cleanup
 
-Stop `target_app` (Ctrl+C in Terminal 1, or kill the PID) and remove temporary files:
+Stop `target_app` (Ctrl+C in Terminal 1, or kill the printed PID), stop `profiler.server` if running Live mode (Ctrl+C in Terminal 2), and remove temporary files:
 
 ```powershell
-Stop-Process -Id 6152 -Force -ErrorAction SilentlyContinue
+Stop-Process -Id <PID> -Force -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force (Join-Path $env:TEMP "tp_demo") -ErrorAction SilentlyContinue
 ```
