@@ -126,6 +126,21 @@ def test_block_env_override_and_clamp(monkeypatch: pytest.MonkeyPatch) -> None:
         importlib.reload(target_main)
 
 
+def test_hang_custom_duration() -> None:
+    response = client.get("/hang", params={"duration_ms": 100.0})
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload.keys()) == {"hung_ms", "elapsed_ms"}
+    assert payload["hung_ms"] == 100.0
+    assert 95.0 <= payload["elapsed_ms"] < 5000.0
+
+
+@pytest.mark.parametrize("bad_duration", [0.0, 50.0, -100.0, target_main.MAX_HANG_MS + 1.0])
+def test_hang_out_of_range_returns_422(bad_duration: float) -> None:
+    response = client.get("/hang", params={"duration_ms": bad_duration})
+    assert response.status_code == 422
+
+
 def test_chain_default_and_custom_depth() -> None:
     response = client.get("/chain", params={"depth": 5, "duration_ms": 15.0})
     assert response.status_code == 200

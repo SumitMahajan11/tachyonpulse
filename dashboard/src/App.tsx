@@ -6,6 +6,7 @@ import {
   useState,
   type DragEvent,
 } from "react";
+import { AlertsPanel } from "./components/AlertsPanel";
 import { BlockersPanel } from "./components/BlockersPanel";
 import { ComparePanel } from "./components/ComparePanel";
 import { Flamegraph } from "./components/Flamegraph";
@@ -42,7 +43,7 @@ import {
 } from "./lib/stream";
 import { computeTopFunctions } from "./lib/topFunctions";
 
-export type AppView = "flamegraph" | "top-functions" | "blockers" | "compare";
+export type AppView = "flamegraph" | "top-functions" | "blockers" | "compare" | "alerts";
 
 interface BuiltinProfileSample {
   id: string;
@@ -200,6 +201,10 @@ export function App() {
         if (event.key === "2") setActiveView("top-functions");
         if (event.key === "3") setActiveView("blockers");
         if (event.key === "4") setActiveView("compare");
+        if (event.key === "5") {
+          setActiveView("alerts");
+          setStreamState((prev) => streamReducer(prev, { type: "mark_alerts_read" }));
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -623,12 +628,45 @@ export function App() {
     setExternalFocusQuery(funcName);
   }, []);
 
-  const navItems: Array<{ id: AppView; label: string; icon: React.ReactNode; keyHint: string }> = [
+  const handleCopyDumpPath = useCallback(
+    (dumpPath: string) => {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        void navigator.clipboard.writeText(dumpPath).then(
+          () => showToast("Dump file path copied"),
+          () => showToast("Could not copy path"),
+        );
+      } else {
+        showToast(dumpPath);
+      }
+    },
+    [showToast],
+  );
+
+  const navItems: Array<{
+    id: AppView;
+    label: string;
+    icon: React.ReactNode;
+    keyHint: string;
+    badge?: number;
+  }> = [
     { id: "flamegraph", label: "Flamegraph", icon: <FlameIcon />, keyHint: "1" },
     { id: "top-functions", label: "Top functions", icon: <ListIcon />, keyHint: "2" },
     { id: "blockers", label: "Blockers", icon: <ActivityIcon />, keyHint: "3" },
     { id: "compare", label: "Compare", icon: <DiffIcon />, keyHint: "4" },
+    {
+      id: "alerts",
+      label: "Alerts",
+      icon: <ActivityIcon />,
+      keyHint: "5",
+      badge: streamState.unreadAlerts > 0 ? streamState.unreadAlerts : undefined,
+    },
   ];
+
+  const latestBlockerAlert = streamState.alerts.find((a) => a.kind === "blocker") ?? null;
+  const showBlockerBanner =
+    latestBlockerAlert !== null &&
+    latestBlockerAlert.id !== streamState.dismissedBannerAlertId &&
+    activeView !== "alerts";
 
   const activeDatasetLabel =
     activeView === "blockers"
@@ -750,10 +788,20 @@ export function App() {
                   role="tab"
                   aria-selected={active}
                   className={active ? "nav-item nav-item-active" : "nav-item"}
-                  onClick={() => setActiveView(item.id)}
+                  onClick={() => {
+                    setActiveView(item.id);
+                    if (item.id === "alerts") {
+                      setStreamState((prev) => streamReducer(prev, { type: "mark_alerts_read" }));
+                    }
+                  }}
                 >
                   <span className="nav-icon">{item.icon}</span>
                   <span className="nav-label">{item.label}</span>
+                  {item.badge !== undefined && (
+                    <span className="nav-badge" aria-label={`${item.badge} unread alerts`}>
+                      {item.badge}
+                    </span>
+                  )}
                   <span className="nav-key" aria-hidden="true">
                     {item.keyHint}
                   </span>
@@ -882,6 +930,86 @@ export function App() {
             </div>
           )}
 
+          {streamState.activeHungDump && (
+            <div className="hung-banner" role="alert">
+              <div className="hung-banner-body">
+                <strong>Hung process detected (PID {streamState.activeHungDump.pid}):</strong>{" "}
+                Captured {streamState.activeHungDump.threads} threads and{" "}
+                {streamState.activeHungDump.tasks} async tasks after{" "}
+                {streamState.activeHungDump.consecutive_failures} failed health checks.{" "}
+                <code className="alert-path">{streamState.activeHungDump.path}</code>
+              </div>
+              <div className="hung-banner-actions">
+                <button
+                  type="button"
+                  className="btn btn-compact"
+                  onClick={() => handleCopyDumpPath(streamState.activeHungDump!.path)}
+                >
+                  Copy path
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-compact"
+                  onClick={() =>
+                    setStreamState((prev) => streamReducer(prev, { type: "dismiss_hung_banner" }))
+                  }
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
+          {streamState.activeHungDumpError && !streamState.activeHungDump && (
+            <div className="notice-error" role="alert">
+              <span>Hang dump failed: {streamState.activeHungDumpError}</span>{" "}
+              <button
+                type="button"
+                className="btn btn-compact"
+                onClick={() =>
+                  setStreamState((prev) => streamReducer(prev, { type: "dismiss_hung_banner" }))
+                }
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {showBlockerBanner && latestBlockerAlert?.kind === "blocker" && (
+            <div className="notice-warn alert-banner" role="status">
+              <span>
+                Blocker alert: <code>{latestBlockerAlert.data.callback}</code> blocked for{" "}
+                <strong>{latestBlockerAlert.data.duration_ms.toFixed(1)} ms</strong>.
+              </span>
+              <div className="hung-banner-actions">
+                <button
+                  type="button"
+                  className="btn btn-compact"
+                  onClick={() => {
+                    setActiveView("alerts");
+                    setStreamState((prev) => streamReducer(prev, { type: "mark_alerts_read" }));
+                  }}
+                >
+                  View alerts
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-compact"
+                  onClick={() =>
+                    setStreamState((prev) =>
+                      streamReducer(prev, {
+                        type: "dismiss_alert_banner",
+                        id: latestBlockerAlert.id,
+                      }),
+                    )
+                  }
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
           {dataSourceMode === "live" && (
             <LivePanel
               url={streamUrl}
@@ -957,6 +1085,16 @@ export function App() {
               loading={diffLoading}
               error={diffError}
               searchQuery={searchQuery}
+            />
+          )}
+
+          {activeView === "alerts" && (
+            <AlertsPanel
+              alerts={streamState.alerts}
+              onCopyPath={handleCopyDumpPath}
+              onClearAlerts={() =>
+                setStreamState((prev) => streamReducer(prev, { type: "clear_alerts" }))
+              }
             />
           )}
         </main>

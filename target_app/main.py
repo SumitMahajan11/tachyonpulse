@@ -8,6 +8,9 @@ app = FastAPI(title="TachyonPulse Target Workload")
 
 MAX_CPU_ITERATIONS = 5_000_000
 MAX_BLOCK_MS = 1_000.0
+DEFAULT_HANG_MS = 5_000.0
+MIN_HANG_MS = 100.0
+MAX_HANG_MS = 15_000.0
 
 
 def _read_default_int(env_name: str, fallback: int, minimum: int, maximum: int) -> int:
@@ -118,6 +121,23 @@ async def _chain_outer(duration_ms: float, depth: int) -> int:
     """Outer coroutine in the /chain await stack."""
     extra_depth = max(0, depth - 3)
     return await _chain_middle(duration_ms, extra_depth) + 1
+
+
+@app.get("/hang")
+async def hang(
+    duration_ms: float = Query(default=DEFAULT_HANG_MS, ge=MIN_HANG_MS, le=MAX_HANG_MS),
+) -> dict[str, float]:
+    """Block the event loop to test TachyonPulse hang detection and dump capture.
+
+    Safety note: exists ONLY for local hang-detection testing.
+    """
+    start = time.perf_counter()
+    time.sleep(duration_ms / 1000.0)
+    elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
+    return {
+        "hung_ms": duration_ms,
+        "elapsed_ms": elapsed_ms,
+    }
 
 
 @app.get("/chain")

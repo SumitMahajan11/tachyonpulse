@@ -58,11 +58,45 @@ export interface StreamPingMessage {
   type: "ping";
 }
 
+export interface StreamBlockerMessage {
+  type: "blocker";
+  ts: string;
+  duration_ms: number;
+  callback: string;
+  source_file: string | null;
+  source_line: number | null;
+  thread_id: number | null;
+}
+
+export interface StreamHungDumpMessage {
+  type: "hung_dump";
+  ts: string;
+  pid: number;
+  path: string;
+  threads: number;
+  tasks: number;
+  reason: string;
+  consecutive_failures: number;
+}
+
+export interface StreamHungDumpErrorMessage {
+  type: "hung_dump_error";
+  message: string;
+}
+
 export type StreamMessage =
   | StreamHelloMessage
   | StreamSnapshotMessage
   | StreamEndedMessage
-  | StreamPingMessage;
+  | StreamPingMessage
+  | StreamBlockerMessage
+  | StreamHungDumpMessage
+  | StreamHungDumpErrorMessage;
+
+export type StreamAlertItem =
+  | { id: string; kind: "blocker"; data: StreamBlockerMessage }
+  | { id: string; kind: "hung_dump"; data: StreamHungDumpMessage }
+  | { id: string; kind: "hung_dump_error"; ts: string; message: string };
 
 export interface StreamSessionState {
   status: StreamConnectionState;
@@ -98,6 +132,12 @@ export interface StreamSessionState {
   ignoredMessages: number;
   malformedMessages: number;
   outOfOrderMessages: number;
+  alerts: StreamAlertItem[];
+  unreadAlerts: number;
+  dismissedBannerAlertId: string | null;
+  activeHungDump: StreamHungDumpMessage | null;
+  activeHungDumpError: string | null;
+  nextAlertSeq: number;
 }
 
 export const DEFAULT_STREAM_URL = "ws://127.0.0.1:8765/ws";
@@ -105,6 +145,8 @@ export const DEFAULT_REFRESH_INTERVAL_S = 2.0;
 export const STALE_MULTIPLIER = 2.5;
 export const MAX_RECONNECT_ATTEMPTS = 8;
 export const MAX_RECONNECT_DELAY_MS = 15_000;
+export const MAX_ALERTS_STORED = 200;
+export const BLOCKER_RATE_LIMIT_PER_SEC = 20;
 
 export function getReconnectDelayMs(attempt: number): number {
   const safeAttempt = Math.max(1, Math.floor(attempt));
@@ -152,6 +194,12 @@ export function createInitialStreamState(): StreamSessionState {
     ignoredMessages: 0,
     malformedMessages: 0,
     outOfOrderMessages: 0,
+    alerts: [],
+    unreadAlerts: 0,
+    dismissedBannerAlertId: null,
+    activeHungDump: null,
+    activeHungDumpError: null,
+    nextAlertSeq: 1,
   };
 }
 
@@ -166,7 +214,11 @@ export type StreamEvent =
   | { type: "raw_frame"; data: string; nowMs?: number }
   | { type: "apply_buffered_refresh"; nowMs: number; force?: boolean }
   | { type: "set_paused"; paused: boolean; nowMs?: number }
-  | { type: "check_stale"; nowMs: number };
+  | { type: "check_stale"; nowMs: number }
+  | { type: "mark_alerts_read" }
+  | { type: "dismiss_alert_banner"; id: string }
+  | { type: "dismiss_hung_banner" }
+  | { type: "clear_alerts" };
 
 const VALID_END_REASONS = new Set<string>([
   "target_exited",
@@ -308,6 +360,71 @@ export function parseStreamMessage(
 
     case "ping": {
       return { kind: "ok", message: { type: "ping" } };
+    }
+
+    case "blocker": {
+      if (
+        typeof record.ts !== "string" ||
+        !isFiniteNumber(record.duration_ms) ||
+        typeof record.callback !== "string"
+      ) {
+        return { message: null, kind: "malformed" };
+      }
+      return {
+        kind: "ok",
+        message: {
+          type: "blocker",
+          ts: record.ts,
+          duration_ms: record.duration_ms,
+          callback: record.callback,
+          source_file:
+            typeof record.source_file === "string" ? record.source_file : null,
+          source_line: isFiniteNumber(record.source_line)
+            ? record.source_line
+            : null,
+          thread_id: isFiniteNumber(record.thread_id) ? record.thread_id : null,
+        },
+      };
+    }
+
+    case "hung_dump": {
+      if (
+        typeof record.ts !== "string" ||
+        !isFiniteNumber(record.pid) ||
+        typeof record.path !== "string" ||
+        !isFiniteNumber(record.threads) ||
+        !isFiniteNumber(record.tasks) ||
+        typeof record.reason !== "string" ||
+        !isFiniteNumber(record.consecutive_failures)
+      ) {
+        return { message: null, kind: "malformed" };
+      }
+      return {
+        kind: "ok",
+        message: {
+          type: "hung_dump",
+          ts: record.ts,
+          pid: record.pid,
+          path: record.path,
+          threads: record.threads,
+          tasks: record.tasks,
+          reason: record.reason,
+          consecutive_failures: record.consecutive_failures,
+        },
+      };
+    }
+
+    case "hung_dump_error": {
+      if (typeof record.message !== "string") {
+        return { message: null, kind: "malformed" };
+      }
+      return {
+        kind: "ok",
+        message: {
+          type: "hung_dump_error",
+          message: record.message,
+        },
+      };
     }
 
     default:
@@ -459,6 +576,29 @@ export function streamReducer(
       return state;
     }
 
+    case "mark_alerts_read":
+      return { ...state, unreadAlerts: 0 };
+
+    case "dismiss_alert_banner":
+      return { ...state, dismissedBannerAlertId: event.id };
+
+    case "dismiss_hung_banner":
+      return {
+        ...state,
+        activeHungDump: null,
+        activeHungDumpError: null,
+      };
+
+    case "clear_alerts":
+      return {
+        ...state,
+        alerts: [],
+        unreadAlerts: 0,
+        dismissedBannerAlertId: null,
+        activeHungDump: null,
+        activeHungDumpError: null,
+      };
+
     case "raw_frame": {
       const nowMs = event.nowMs ?? Date.now();
       const parsed = parseStreamMessage(event.data);
@@ -554,6 +694,53 @@ export function streamReducer(
             // Ping proves socket liveness; snapshot staleness is tracked separately
             // via lastReceivedAtMs so a silent sampler still becomes stale.
           };
+
+        case "blocker": {
+          // Alerts always ingest even when the flamegraph view is paused.
+          const item: StreamAlertItem = {
+            id: `alert-${state.nextAlertSeq}`,
+            kind: "blocker",
+            data: msg,
+          };
+          return {
+            ...state,
+            nextAlertSeq: state.nextAlertSeq + 1,
+            alerts: [item, ...state.alerts].slice(0, MAX_ALERTS_STORED),
+            unreadAlerts: state.unreadAlerts + 1,
+          };
+        }
+
+        case "hung_dump": {
+          const item: StreamAlertItem = {
+            id: `alert-${state.nextAlertSeq}`,
+            kind: "hung_dump",
+            data: msg,
+          };
+          return {
+            ...state,
+            nextAlertSeq: state.nextAlertSeq + 1,
+            alerts: [item, ...state.alerts].slice(0, MAX_ALERTS_STORED),
+            unreadAlerts: state.unreadAlerts + 1,
+            activeHungDump: msg,
+            activeHungDumpError: null,
+          };
+        }
+
+        case "hung_dump_error": {
+          const item: StreamAlertItem = {
+            id: `alert-${state.nextAlertSeq}`,
+            kind: "hung_dump_error",
+            ts: new Date(nowMs).toISOString(),
+            message: msg.message,
+          };
+          return {
+            ...state,
+            nextAlertSeq: state.nextAlertSeq + 1,
+            alerts: [item, ...state.alerts].slice(0, MAX_ALERTS_STORED),
+            unreadAlerts: state.unreadAlerts + 1,
+            activeHungDumpError: msg.message,
+          };
+        }
       }
     }
   }

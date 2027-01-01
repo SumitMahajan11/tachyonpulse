@@ -82,6 +82,60 @@ Valid `"reason"` values:
 - `"server_stopped"`
 - `"error"`
 
+### 5. `blocker` (additive, Day 19)
+
+Sent when `profiler.server` is started with `--detect-blockers` and the injected `BlockerDetector` records a new event in its JSONL log. Rate-limited to **at most 20 blocker alerts per second per client**.
+
+```json
+{
+  "type": "blocker",
+  "ts": "2027-01-01T05:49:17.648021+00:00",
+  "duration_ms": 61.824,
+  "callback": "block",
+  "source_file": "D:\\Projects\\TachyonPulse-repo\\target_app\\main.py",
+  "source_line": 93,
+  "thread_id": 26748
+}
+```
+
+### 6. `hung_dump` (additive, Day 19)
+
+Sent once per hang episode when `--health-url` fails `--health-failures` consecutive times (with per-request `--health-timeout`) while the target PID is still alive. Re-arms only after a subsequent healthy response.
+
+```json
+{
+  "type": "hung_dump",
+  "ts": "2027-01-01T05:49:19.918218+00:00",
+  "pid": 14076,
+  "path": "reports/dumps/dump-14076-20270101T054919_918218Z.txt",
+  "threads": 2,
+  "tasks": 4,
+  "reason": "health_timeout",
+  "consecutive_failures": 2
+}
+```
+
+### 7. `hung_dump_error` (additive, Day 19)
+
+Sent if the one-shot hang dump fails (does not retry in a loop during the same hang episode).
+
+```json
+{
+  "type": "hung_dump_error",
+  "message": "Failed to capture hang dump for PID 14076: ..."
+}
+```
+
+## Server CLI Options (Day 19 additions)
+
+- `--detect-blockers`: Inject `profiler.blocker.BlockerDetector` into the target PID via `sys.remote_exec` and tail its JSONL output under `benchmarks/results/`.
+- `--block-threshold-ms`: Event-loop blocking threshold in milliseconds (default: `20.0`).
+- `--health-url`: Health check URL to poll for hang detection (default: `http://127.0.0.1:8000/health`).
+- `--health-interval`: Seconds between health probes (default: `2.0`).
+- `--health-timeout`: Per-probe HTTP timeout in seconds (default: `1.0`).
+- `--health-failures`: Consecutive failed probes required before triggering a dump (default: `3`).
+- `--dump-dir`: Directory where `.txt` and `.json` dump files are written (default: `reports/dumps`).
+
 ## Backpressure & Client Isolation
 
 Each connected client has a bounded outbound queue (`maxsize=8`). If a client cannot drain messages fast enough, it is dropped and closed with code `1008` (`slow client: outbound queue full`) so it never blocks sampling or other clients.

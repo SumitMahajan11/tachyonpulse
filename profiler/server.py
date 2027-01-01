@@ -12,26 +12,42 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import logging
 import math
+from pathlib import Path
 import socket
 import sys
 import threading
+import time
 from typing import Any, Callable, Sequence
+import urllib.request
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 import uvicorn
 
+from profiler.blocker import DEFAULT_THRESHOLD_MS
+from profiler.blocker_inject import write_inject_script
 from profiler.cli import (
     DEFAULT_RATE_HZ,
     is_process_running,
     parse_pid,
     parse_rate,
+    parse_threshold_ms,
     validate_target_pid,
+)
+from profiler.dump import (
+    DEFAULT_DUMP_DIR,
+    DEFAULT_HEALTH_FAILURES,
+    DEFAULT_HEALTH_INTERVAL_S,
+    DEFAULT_HEALTH_TIMEOUT_S,
+    DEFAULT_HEALTH_URL,
+    HealthPollState,
+    capture_hang_dump,
 )
 from profiler.sampler import rate_hz_to_interval_usec
 from profiler.stream import CollectorSnapshot, StreamCollector
@@ -46,7 +62,8 @@ MIN_INTERVAL_S = 0.5
 MAX_INTERVAL_S = 10.0
 DEFAULT_MAX_STACKS = 500
 DEFAULT_HEARTBEAT_S = 10.0
-DEFAULT_CLIENT_QUEUE_SIZE = 8
+DEFAULT_CLIENT_QUEUE_SIZE = 32
+MAX_BLOCKER_ALERTS_PER_SEC = 20
 
 ALLOWED_ORIGINS = frozenset(
     {
@@ -153,13 +170,64 @@ def build_ping_message() -> dict[str, Any]:
     return {"type": "ping"}
 
 
+def build_blocker_message(event: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "blocker",
+        "ts": event.get("timestamp") or utc_now_iso(),
+        "duration_ms": float(event.get("duration_ms", 0.0)),
+        "callback": str(event.get("callback", "")),
+        "source_file": event.get("source_file"),
+        "source_line": event.get("source_line"),
+        "thread_id": event.get("thread_id"),
+    }
+
+
+def build_hung_dump_message(
+    *,
+    ts: str,
+    pid: int,
+    path: str,
+    threads: int,
+    tasks: int,
+    reason: str,
+    consecutive_failures: int,
+) -> dict[str, Any]:
+    return {
+        "type": "hung_dump",
+        "ts": ts,
+        "pid": pid,
+        "path": path,
+        "threads": threads,
+        "tasks": tasks,
+        "reason": reason,
+        "consecutive_failures": consecutive_failures,
+    }
+
+
+def build_hung_dump_error_message(message: str) -> dict[str, Any]:
+    return {
+        "type": "hung_dump_error",
+        "message": message,
+    }
+
+
 class _ClientSlot:
-    """Bounded per-client outbound queue so slow clients never block others."""
+    """Bounded per-client outbound queue + blocker rate limiter."""
 
     def __init__(self, websocket: WebSocket, maxsize: int) -> None:
         self.websocket = websocket
         self.queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=maxsize)
         self.dropped = False
+        self.blocker_sent_times: deque[float] = deque()
+
+    def allow_blocker_alert(self, now_monotonic: float) -> bool:
+        cutoff = now_monotonic - 1.0
+        while self.blocker_sent_times and self.blocker_sent_times[0] <= cutoff:
+            self.blocker_sent_times.popleft()
+        if len(self.blocker_sent_times) >= MAX_BLOCKER_ALERTS_PER_SEC:
+            return False
+        self.blocker_sent_times.append(now_monotonic)
+        return True
 
 
 @dataclass
@@ -173,6 +241,14 @@ class StreamConfig:
     max_stacks: int = DEFAULT_MAX_STACKS
     heartbeat_s: float = DEFAULT_HEARTBEAT_S
     client_queue_size: int = DEFAULT_CLIENT_QUEUE_SIZE
+    detect_blockers: bool = False
+    block_threshold_ms: float = DEFAULT_THRESHOLD_MS
+    blocker_output: Path | None = None
+    health_url: str | None = DEFAULT_HEALTH_URL
+    health_interval_s: float = DEFAULT_HEALTH_INTERVAL_S
+    health_timeout_s: float = DEFAULT_HEALTH_TIMEOUT_S
+    health_failures: int = DEFAULT_HEALTH_FAILURES
+    dump_dir: Path = DEFAULT_DUMP_DIR
 
 
 class StreamHub:
@@ -195,9 +271,14 @@ class StreamHub:
 
         self._clients: set[_ClientSlot] = set()
         self._stop_event = threading.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._sampler_thread: threading.Thread | None = None
+        self._blocker_tail_thread: threading.Thread | None = None
+        self._health_thread: threading.Thread | None = None
         self._broadcast_task: asyncio.Task[None] | None = None
         self._heartbeat_task: asyncio.Task[None] | None = None
+        self._blocker_log_path: Path | None = None
+        self._health_state = HealthPollState(required_failures=max(1, config.health_failures))
 
         self._seq: int = 0
         self._last_total: int = 0
@@ -262,6 +343,7 @@ class StreamHub:
             return
         self._started = True
         self._stop_event.clear()
+        self._loop = asyncio.get_running_loop()
 
         if self._auto_start:
             runner = self._sample_runner or self._default_sample_runner
@@ -273,8 +355,158 @@ class StreamHub:
             )
             self._sampler_thread.start()
 
+            if self.config.detect_blockers:
+                self._start_blocker_monitor()
+
+            if self.config.health_url:
+                self._health_thread = threading.Thread(
+                    target=self._health_poll_loop,
+                    name=f"tachyon-health-{self.config.pid}",
+                    daemon=True,
+                )
+                self._health_thread.start()
+
         self._broadcast_task = asyncio.create_task(self._broadcast_loop())
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
+
+    def _start_blocker_monitor(self) -> None:
+        """Inject BlockerDetector via sys.remote_exec and tail its JSONL output."""
+        if not hasattr(sys, "remote_exec"):
+            logger.warning("sys.remote_exec unavailable; skipping --detect-blockers")
+            return
+
+        repo_root = Path(__file__).resolve().parent.parent
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
+        output_path = (
+            self.config.blocker_output
+            if self.config.blocker_output is not None
+            else repo_root / "benchmarks" / "results" / f"blockers-live-{self.config.pid}-{ts}.jsonl"
+        )
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        self._blocker_log_path = output_path
+
+        script_path = write_inject_script(
+            repo_root=repo_root,
+            threshold_ms=self.config.block_threshold_ms,
+            output_path=output_path,
+            flush_interval_sec=0.1,
+        )
+        try:
+            sys.remote_exec(self.config.pid, str(script_path))
+            logger.info(
+                "Injected blocker detector into PID %s (threshold=%.1fms) -> %s",
+                self.config.pid,
+                self.config.block_threshold_ms,
+                output_path,
+            )
+        except Exception as exc:
+            logger.error(
+                "Failed to inject blocker detector into PID %s: %s",
+                self.config.pid,
+                format_attach_error_with_hint(self.config.pid, exc),
+            )
+            return
+
+        self._blocker_tail_thread = threading.Thread(
+            target=self._tail_blocker_jsonl,
+            args=(output_path,),
+            name=f"tachyon-blockers-{self.config.pid}",
+            daemon=True,
+        )
+        self._blocker_tail_thread.start()
+
+    def _emit_from_thread(self, msg: dict[str, Any], *, is_blocker: bool = False) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed():
+            return
+        payload = json.dumps(msg)
+        if is_blocker:
+            loop.call_soon_threadsafe(self._broadcast_blocker_json, payload)
+        else:
+            loop.call_soon_threadsafe(self._broadcast_json, payload)
+
+    def _broadcast_blocker_json(self, payload: str) -> None:
+        now_m = time.monotonic()
+        for slot in list(self._clients):
+            if slot.allow_blocker_alert(now_m):
+                self._enqueue_for_client(slot, payload)
+
+    def _tail_blocker_jsonl(self, path: Path) -> None:
+        offset = 0
+        while not self._stop_event.is_set():
+            if path.exists():
+                try:
+                    with path.open("r", encoding="utf-8") as fh:
+                        fh.seek(offset)
+                        for line in fh:
+                            stripped = line.strip()
+                            if not stripped:
+                                continue
+                            try:
+                                event = json.loads(stripped)
+                            except json.JSONDecodeError:
+                                continue
+                            if isinstance(event, dict):
+                                self._emit_from_thread(
+                                    build_blocker_message(event),
+                                    is_blocker=True,
+                                )
+                        offset = fh.tell()
+                except OSError:
+                    pass
+            self._stop_event.wait(0.15)
+
+    def _probe_health(self) -> bool:
+        if not self.config.health_url:
+            return True
+        try:
+            with urllib.request.urlopen(
+                self.config.health_url,
+                timeout=self.config.health_timeout_s,
+            ) as resp:
+                return 200 <= resp.status < 400
+        except Exception:
+            return False
+
+    def _health_poll_loop(self) -> None:
+        while not self._stop_event.is_set():
+            alive = self._process_alive(self.config.pid)
+            if not alive:
+                self._stop_event.wait(self.config.health_interval_s)
+                continue
+
+            healthy = self._probe_health()
+            should_dump = self._health_state.record_result(
+                healthy=healthy,
+                target_alive=self._process_alive(self.config.pid),
+            )
+            if should_dump:
+                try:
+                    result = capture_hang_dump(
+                        self.config.pid,
+                        dump_dir=self.config.dump_dir,
+                        reason="health_timeout",
+                        consecutive_failures=self._health_state.consecutive_failures,
+                    )
+                    self._emit_from_thread(
+                        build_hung_dump_message(
+                            ts=result.ts,
+                            pid=result.pid,
+                            path=str(result.txt_path),
+                            threads=result.threads,
+                            tasks=result.tasks,
+                            reason=result.reason,
+                            consecutive_failures=result.consecutive_failures,
+                        )
+                    )
+                except Exception as exc:
+                    self._emit_from_thread(
+                        build_hung_dump_error_message(
+                            f"Failed to capture hang dump for PID {self.config.pid}: {exc}"
+                        )
+                    )
+
+            self._stop_event.wait(self.config.health_interval_s)
 
     async def stop(self) -> None:
         self._stop_event.set()
@@ -294,9 +526,12 @@ class StreamHub:
         self._broadcast_task = None
         self._heartbeat_task = None
 
-        if self._sampler_thread is not None and self._sampler_thread.is_alive():
-            self._sampler_thread.join(timeout=3.0)
+        for thread in (self._sampler_thread, self._blocker_tail_thread, self._health_thread):
+            if thread is not None and thread.is_alive():
+                thread.join(timeout=3.0)
         self._sampler_thread = None
+        self._blocker_tail_thread = None
+        self._health_thread = None
 
         # Signal client writer tasks to exit cleanly.
         for slot in list(self._clients):
@@ -577,6 +812,47 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_MAX_STACKS,
         help=f"Maximum cumulative stacks per snapshot message (default: {DEFAULT_MAX_STACKS}).",
     )
+    parser.add_argument(
+        "--detect-blockers",
+        action="store_true",
+        help="Inject the sys.monitoring blocker detector and stream blocker alert events.",
+    )
+    parser.add_argument(
+        "--block-threshold-ms",
+        type=parse_threshold_ms,
+        default=DEFAULT_THRESHOLD_MS,
+        help=f"Blocker alert threshold in ms (default: {DEFAULT_THRESHOLD_MS}).",
+    )
+    parser.add_argument(
+        "--health-url",
+        type=str,
+        default=DEFAULT_HEALTH_URL,
+        help=f"Health endpoint URL to poll for hang detection (default: {DEFAULT_HEALTH_URL}).",
+    )
+    parser.add_argument(
+        "--health-interval",
+        type=float,
+        default=DEFAULT_HEALTH_INTERVAL_S,
+        help=f"Seconds between health checks (default: {DEFAULT_HEALTH_INTERVAL_S}).",
+    )
+    parser.add_argument(
+        "--health-timeout",
+        type=float,
+        default=DEFAULT_HEALTH_TIMEOUT_S,
+        help=f"Per-request health timeout in seconds (default: {DEFAULT_HEALTH_TIMEOUT_S}).",
+    )
+    parser.add_argument(
+        "--health-failures",
+        type=int,
+        default=DEFAULT_HEALTH_FAILURES,
+        help=f"Consecutive failed health checks before triggering dump (default: {DEFAULT_HEALTH_FAILURES}).",
+    )
+    parser.add_argument(
+        "--dump-dir",
+        type=Path,
+        default=DEFAULT_DUMP_DIR,
+        help=f"Directory for hung-process dump files (default: {DEFAULT_DUMP_DIR}).",
+    )
     return parser
 
 
@@ -602,6 +878,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         rate_hz=args.rate,
         async_aware=args.async_aware,
         max_stacks=args.max_stacks,
+        detect_blockers=args.detect_blockers,
+        block_threshold_ms=args.block_threshold_ms,
+        health_url=args.health_url,
+        health_interval_s=args.health_interval,
+        health_timeout_s=args.health_timeout,
+        health_failures=args.health_failures,
+        dump_dir=args.dump_dir,
     )
     hub = StreamHub(config)
     app = create_app(hub)
