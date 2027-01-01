@@ -18,6 +18,9 @@ import pytest
 import websockets
 
 from profiler.server import (
+    DEFAULT_INTERVAL_S,
+    MAX_INTERVAL_S,
+    MIN_INTERVAL_S,
     StreamConfig,
     StreamHub,
     _ClientSlot,
@@ -25,6 +28,7 @@ from profiler.server import (
     create_app,
     format_attach_error_with_hint,
     is_origin_allowed,
+    parse_interval,
 )
 from profiler.stream import StreamCollector
 
@@ -87,6 +91,19 @@ def test_check_port_free_fails_fast_when_port_in_use() -> None:
 
         with pytest.raises(RuntimeError, match=f"Port {port} on 127.0.0.1 is already in use"):
             check_port_free("127.0.0.1", port)
+
+
+def test_default_interval_and_bounds() -> None:
+    assert DEFAULT_INTERVAL_S == 2.0
+    assert MIN_INTERVAL_S == 0.5
+    assert MAX_INTERVAL_S == 10.0
+    assert parse_interval("0.5") == 0.5
+    assert parse_interval("2.0") == 2.0
+    assert parse_interval("10.0") == 10.0
+
+    for bad in ("0.4", "0", "-1", "10.1", "nan", "inf", "abc"):
+        with pytest.raises(Exception):
+            parse_interval(bad)
 
 
 def test_format_attach_error_includes_windows_wrapper_hint() -> None:

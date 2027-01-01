@@ -222,10 +222,10 @@ cd D:\Projects\TachyonPulse-repo
 
 ```powershell
 cd D:\Projects\TachyonPulse-repo
-.\.venv\Scripts\python.exe -m profiler.server <PID> --port 8765 --interval 1.0 --rate 100
+.\.venv\Scripts\python.exe -m profiler.server <PID> --port 8765 --rate 100
 ```
 
-Add `--async-aware` to include `<task>:Task-N:0` coroutine frames.
+The default `--interval` is `2.0` seconds (configurable between `0.5` and `10.0` seconds). Add `--async-aware` to include `<task>:Task-N:0` coroutine frames.
 
 **Terminal 3 — Drive reproducible `/cpu` and `/block` load:**
 
@@ -245,14 +245,20 @@ npm run dev
 
 Open `http://127.0.0.1:5173`, click **Live stream** in the sidebar, keep `ws://127.0.0.1:8765/ws` (or edit if you used another port), and click **Connect**.
 
-- While the target runs: the pill reads `live`, sample count increases, and Flamegraph / Top functions update on each snapshot.
-- If the target exits: the server sends `{"type":"ended","reason":"target_exited",...}` and keeps serving the last snapshot; the pill reads `ended`.
-- If the server is stopped or unreachable: the pill reads `error` with a message to start `profiler.server`.
+- **Refresh cycle**: incoming snapshots are buffered and applied on a fixed `2.0 s` cadence (or the server's `hello.interval_s`). Watch `next refresh in Ns` and `last updated Ns ago`.
+- **Pause / Resume & Refresh now**: **Pause** freezes the flamegraph while continuing to buffer; **Resume** applies the latest buffered snapshot immediately; **Refresh now** forces an immediate apply.
+- **Live filters**: the top search box, **Min share**, and **Hide framework frames** persist across refreshes. Zoom/selection survive refreshes while the frame exists, or show a `frame no longer present` notice.
+- **States**: `live`, `stale` (no snapshot for `> 2.5x` interval), `reconnecting` (exponential backoff `1s, 2s, 4s, max 15s`, max `8` attempts, then `gave up - click Connect`), `ended` (`target_exited`, keeping the last snapshot), and `error`. Manual **Disconnect** cancels any scheduled reconnect.
 
 **Fallback screenshots:**
 - `reports/mid-review/screenshots-v2/live-connected.png`
 - `reports/mid-review/screenshots-v2/live-ended.png`
 - `reports/mid-review/screenshots-v2/live-error.png`
+- `reports/mid-review/screenshots-v2/live-refresh-running.png`
+- `reports/mid-review/screenshots-v2/live-paused.png`
+- `reports/mid-review/screenshots-v2/live-stale.png`
+- `reports/mid-review/screenshots-v2/live-reconnecting.png`
+- `reports/mid-review/screenshots-v2/live-search-filter.png`
 
 ---
 

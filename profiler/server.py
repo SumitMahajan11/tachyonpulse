@@ -41,7 +41,9 @@ logger = logging.getLogger("profiler.server")
 PROTOCOL_VERSION = 1
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
-DEFAULT_INTERVAL_S = 1.0
+DEFAULT_INTERVAL_S = 2.0
+MIN_INTERVAL_S = 0.5
+MAX_INTERVAL_S = 10.0
 DEFAULT_MAX_STACKS = 500
 DEFAULT_HEARTBEAT_S = 10.0
 DEFAULT_CLIENT_QUEUE_SIZE = 8
@@ -501,9 +503,9 @@ def parse_interval(raw: str) -> float:
         raise argparse.ArgumentTypeError(
             f"invalid --interval {raw!r}: must be a number"
         ) from exc
-    if not math.isfinite(value) or value < 0.1 or value > 60.0:
+    if not math.isfinite(value) or value < MIN_INTERVAL_S or value > MAX_INTERVAL_S:
         raise argparse.ArgumentTypeError(
-            f"invalid --interval {value}: must be between 0.1 and 60.0 seconds"
+            f"invalid --interval {value}: must be between {MIN_INTERVAL_S} and {MAX_INTERVAL_S} seconds"
         )
     return value
 

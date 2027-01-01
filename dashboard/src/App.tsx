@@ -24,6 +24,7 @@ import { ShortcutsModal } from "./components/ShortcutsModal";
 import { TopFunctionsPanel } from "./components/TopFunctionsPanel";
 import { parseBlockerJsonl, type ParsedBlockerLog } from "./lib/blockers";
 import { parseDiffJson, type ParsedSnapshotDiff } from "./lib/diff";
+import { filterFlameTree } from "./lib/filters";
 import {
   buildFlameTree,
   parseFoldedText,
@@ -32,6 +33,9 @@ import {
 import {
   createInitialStreamState,
   DEFAULT_STREAM_URL,
+  getReconnectDelayMs,
+  getRefreshIntervalMs,
+  MAX_RECONNECT_ATTEMPTS,
   snapshotToProfile,
   streamReducer,
   type StreamSessionState,
@@ -108,6 +112,11 @@ export function App() {
   const toastTimerRef = useRef<number | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const expectedCloseRef = useRef<boolean>(false);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const reconnectAttemptRef = useRef<number>(0);
+  const manualDisconnectRef = useRef<boolean>(false);
+  const streamStateRef = useRef<StreamSessionState>(createInitialStreamState());
+  const nextRefreshAtRef = useRef<number | null>(null);
 
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [activeView, setActiveView] = useState<AppView>("flamegraph");
@@ -139,6 +148,13 @@ export function App() {
   const [streamState, setStreamState] = useState<StreamSessionState>(
     createInitialStreamState,
   );
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [liveMinSharePct, setLiveMinSharePct] = useState<number>(0);
+  const [liveHideFramework, setLiveHideFramework] = useState<boolean>(false);
+
+  useEffect(() => {
+    streamStateRef.current = streamState;
+  }, [streamState]);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -289,6 +305,13 @@ export function App() {
     void handleLoadDiffSamples();
   }, [handleLoadSample, handleLoadBlockersSample, handleLoadDiffSamples]);
 
+  const clearReconnectTimer = useCallback(() => {
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+  }, []);
+
   const closeActiveSocket = useCallback((expected: boolean) => {
     expectedCloseRef.current = expected;
     const socket = wsRef.current;
@@ -300,81 +323,209 @@ export function App() {
 
   useEffect(() => {
     return () => {
+      clearReconnectTimer();
       closeActiveSocket(true);
     };
-  }, [closeActiveSocket]);
+  }, [clearReconnectTimer, closeActiveSocket]);
 
   const handleDisconnectLive = useCallback(() => {
+    manualDisconnectRef.current = true;
+    reconnectAttemptRef.current = 0;
+    nextRefreshAtRef.current = null;
+    clearReconnectTimer();
     closeActiveSocket(true);
     setStreamState((prev) => streamReducer(prev, { type: "disconnect_requested" }));
-  }, [closeActiveSocket]);
+  }, [clearReconnectTimer, closeActiveSocket]);
+
+  const openLiveSocket = useCallback(
+    (targetUrl: string, isReconnect: boolean) => {
+      closeActiveSocket(true);
+      clearReconnectTimer();
+      expectedCloseRef.current = false;
+
+      if (!isReconnect) {
+        reconnectAttemptRef.current = 0;
+        setStreamState((prev) =>
+          streamReducer(prev, {
+            type: "connect_requested",
+            preserveLastData: true,
+          }),
+        );
+      } else {
+        setStreamState((prev) =>
+          streamReducer(prev, { type: "reconnect_attempt_started" }),
+        );
+      }
+
+      let socket: WebSocket;
+      try {
+        socket = new WebSocket(targetUrl);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setStreamState((prev) =>
+          streamReducer(prev, {
+            type: "socket_error",
+            message: `Could not open WebSocket "${targetUrl}": ${message}`,
+          }),
+        );
+        return;
+      }
+
+      wsRef.current = socket;
+
+      socket.onmessage = (event) => {
+        if (typeof event.data !== "string") {
+          return;
+        }
+        const tsNow = Date.now();
+        setStreamState((prev) => {
+          const next = streamReducer(prev, {
+            type: "raw_frame",
+            data: event.data,
+            nowMs: tsNow,
+          });
+          if (next.status === "live" && prev.status !== "live") {
+            reconnectAttemptRef.current = 0;
+          }
+          return next;
+        });
+      };
+
+      socket.onerror = () => {
+        setStreamState((prev) =>
+          streamReducer(prev, {
+            type: "socket_error",
+            message: `Cannot connect to ${targetUrl}. Start profiler.server first and try again.`,
+          }),
+        );
+      };
+
+      socket.onclose = () => {
+        if (wsRef.current === socket) {
+          wsRef.current = null;
+        }
+        const expected = expectedCloseRef.current || manualDisconnectRef.current;
+        expectedCloseRef.current = false;
+        const current = streamStateRef.current;
+
+        if (expected || current.status === "ended" || current.status === "disconnected") {
+          setStreamState((prev) =>
+            streamReducer(prev, { type: "socket_closed", expected: true }),
+          );
+          return;
+        }
+
+        const nextAttempt = reconnectAttemptRef.current + 1;
+        if (nextAttempt > MAX_RECONNECT_ATTEMPTS) {
+          reconnectAttemptRef.current = 0;
+          setStreamState((prev) =>
+            streamReducer(prev, {
+              type: "reconnect_gave_up",
+              message: `gave up - click Connect (after ${MAX_RECONNECT_ATTEMPTS} attempts to ${targetUrl})`,
+            }),
+          );
+          return;
+        }
+
+        reconnectAttemptRef.current = nextAttempt;
+        const delayMs = getReconnectDelayMs(nextAttempt);
+        const now = Date.now();
+        setStreamState((prev) =>
+          streamReducer(prev, {
+            type: "reconnect_scheduled",
+            attempt: nextAttempt,
+            delayMs,
+            nowMs: now,
+          }),
+        );
+        reconnectTimerRef.current = window.setTimeout(() => {
+          reconnectTimerRef.current = null;
+          if (!manualDisconnectRef.current) {
+            openLiveSocket(targetUrl, true);
+          }
+        }, delayMs);
+      };
+    },
+    [clearReconnectTimer, closeActiveSocket],
+  );
 
   const handleConnectLive = useCallback(() => {
     const targetUrl = streamUrl.trim();
     if (!targetUrl) {
       return;
     }
-    closeActiveSocket(true);
-    expectedCloseRef.current = false;
+    manualDisconnectRef.current = false;
     setDataSourceMode("live");
     setError(null);
-    setStreamState((prev) => streamReducer(prev, { type: "connect_requested" }));
+    openLiveSocket(targetUrl, false);
+  }, [openLiveSocket, streamUrl]);
 
-    let socket: WebSocket;
-    try {
-      socket = new WebSocket(targetUrl);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setStreamState((prev) =>
-        streamReducer(prev, {
-          type: "socket_error",
-          message: `Could not open WebSocket "${targetUrl}": ${message}`,
-        }),
-      );
-      return;
-    }
+  const handleTogglePause = useCallback(() => {
+    const now = Date.now();
+    setNowMs(now);
+    setStreamState((prev) =>
+      streamReducer(prev, {
+        type: "set_paused",
+        paused: !prev.paused,
+        nowMs: now,
+      }),
+    );
+  }, []);
 
-    wsRef.current = socket;
+  const handleRefreshNow = useCallback(() => {
+    const now = Date.now();
+    setNowMs(now);
+    const intervalMs = getRefreshIntervalMs(streamStateRef.current);
+    nextRefreshAtRef.current = now + intervalMs;
+    setStreamState((prev) =>
+      streamReducer(prev, {
+        type: "apply_buffered_refresh",
+        nowMs: now,
+        force: true,
+      }),
+    );
+  }, []);
 
-    socket.onmessage = (event) => {
-      if (typeof event.data !== "string") {
-        return;
-      }
-      setStreamState((prev) =>
-        streamReducer(prev, { type: "raw_frame", data: event.data }),
-      );
-    };
-
-    socket.onerror = () => {
-      setStreamState((prev) =>
-        streamReducer(prev, {
-          type: "socket_error",
-          message: `Cannot connect to ${targetUrl}. Start profiler.server first and try again.`,
-        }),
-      );
-    };
-
-    socket.onclose = () => {
-      if (wsRef.current === socket) {
-        wsRef.current = null;
-      }
-      const expected = expectedCloseRef.current;
-      expectedCloseRef.current = false;
-      setStreamState((prev) =>
-        streamReducer(prev, { type: "socket_closed", expected }),
-      );
-    };
-  }, [closeActiveSocket, streamUrl]);
-
-  // Feed every live snapshot into the exact same ParsedFoldedProfile pipeline.
+  // Fixed refresh cycle (default 2s, or hello.interval_s from server).
+  const refreshIntervalMs = getRefreshIntervalMs(streamState);
   useEffect(() => {
-    if (dataSourceMode !== "live" || !streamState.lastSnapshot) {
+    if (dataSourceMode !== "live") {
+      nextRefreshAtRef.current = null;
       return;
     }
-    const nextProfile = snapshotToProfile(streamState.lastSnapshot);
+    nextRefreshAtRef.current = Date.now() + refreshIntervalMs;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      nextRefreshAtRef.current = now + refreshIntervalMs;
+      setStreamState((prev) =>
+        streamReducer(prev, { type: "apply_buffered_refresh", nowMs: now }),
+      );
+    }, refreshIntervalMs);
+    return () => window.clearInterval(timer);
+  }, [dataSourceMode, refreshIntervalMs]);
+
+  // 1-second ticker for "last updated Ns ago", "next refresh in Ns", and stale check.
+  useEffect(() => {
+    if (dataSourceMode !== "live") {
+      return;
+    }
+    const ticker = window.setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      setStreamState((prev) => streamReducer(prev, { type: "check_stale", nowMs: now }));
+    }, 1000);
+    return () => window.clearInterval(ticker);
+  }, [dataSourceMode]);
+
+  // Feed only the DISPLAYED snapshot into the existing ParsedFoldedProfile pipeline.
+  useEffect(() => {
+    if (dataSourceMode !== "live" || !streamState.displayedSnapshot) {
+      return;
+    }
+    const nextProfile = snapshotToProfile(streamState.displayedSnapshot);
     setProfile(nextProfile);
     setSourceName(`live: ${streamUrl.trim()}`);
-  }, [dataSourceMode, streamState.lastSnapshot, streamUrl]);
+  }, [dataSourceMode, streamState.displayedSnapshot, streamUrl]);
 
   const handleBlockerFile = useCallback(
     async (file: File) => {
@@ -438,11 +589,23 @@ export function App() {
     if (!profile) {
       return null;
     }
-    return buildFlameTree(profile, {
+    const rawTree = buildFlameTree(profile, {
       hideThreadRoots,
       rootLabel: "all",
     });
-  }, [profile, hideThreadRoots]);
+    if (dataSourceMode === "live") {
+      return filterFlameTree(rawTree, {
+        minSharePct: liveMinSharePct,
+        hideFramework: liveHideFramework,
+      });
+    }
+    return rawTree;
+  }, [profile, hideThreadRoots, dataSourceMode, liveMinSharePct, liveHideFramework]);
+
+  const nextRefreshInSec =
+    dataSourceMode === "live" && nextRefreshAtRef.current !== null
+      ? Math.max(0, Math.ceil((nextRefreshAtRef.current - nowMs) / 1000))
+      : null;
 
   const topFunctionRows = useMemo(() => {
     if (!profile) {
@@ -724,8 +887,16 @@ export function App() {
               url={streamUrl}
               onUrlChange={setStreamUrl}
               state={streamState}
+              nowMs={nowMs}
+              nextRefreshInSec={nextRefreshInSec}
+              minSharePct={liveMinSharePct}
+              onMinShareChange={setLiveMinSharePct}
+              hideFramework={liveHideFramework}
+              onHideFrameworkChange={setLiveHideFramework}
               onConnect={handleConnectLive}
               onDisconnect={handleDisconnectLive}
+              onTogglePause={handleTogglePause}
+              onRefreshNow={handleRefreshNow}
             />
           )}
 

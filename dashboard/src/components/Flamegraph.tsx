@@ -212,6 +212,7 @@ export function Flamegraph({
   const [pinnedId, setPinnedId] = useState<string | null>(null);
   const [highlightFuncName, setHighlightFuncName] = useState<string | null>(null);
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
+  const [frameMissingNotice, setFrameMissingNotice] = useState<string | null>(null);
 
   const { tree: enrichedRoot, totalCollapsed } = useMemo(
     () => buildEnrichedTree(root, focusOnMyCode),
@@ -225,11 +226,34 @@ export function Flamegraph({
       setPinnedId(null);
       setHighlightFuncName(null);
       setTooltip(null);
+      setFrameMissingNotice(null);
       return;
     }
-    setZoomId((prev) => (prev && findEnrichedById(enrichedRoot, prev) ? prev : null));
-    setSelectedId((prev) => (prev && findEnrichedById(enrichedRoot, prev) ? prev : null));
-    setPinnedId((prev) => (prev && findEnrichedById(enrichedRoot, prev) ? prev : null));
+    let missing = false;
+    setZoomId((prev) => {
+      if (prev && !findEnrichedById(enrichedRoot, prev)) {
+        missing = true;
+        return null;
+      }
+      return prev;
+    });
+    setSelectedId((prev) => {
+      if (prev && !findEnrichedById(enrichedRoot, prev)) {
+        missing = true;
+        return null;
+      }
+      return prev;
+    });
+    setPinnedId((prev) => {
+      if (prev && !findEnrichedById(enrichedRoot, prev)) {
+        missing = true;
+        return null;
+      }
+      return prev;
+    });
+    if (missing) {
+      setFrameMissingNotice("Selected or zoomed frame no longer present in the latest snapshot.");
+    }
     setTooltip(null);
   }, [enrichedRoot, preserveViewOnUpdate]);
 
@@ -418,6 +442,19 @@ export function Flamegraph({
   return (
     <div className="flame-workspace">
       <div className="flame-main-col">
+        {frameMissingNotice && (
+          <div className="notice-warn" role="status">
+            <span>{frameMissingNotice}</span>{" "}
+            <button
+              type="button"
+              className="btn btn-compact"
+              onClick={() => setFrameMissingNotice(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* Controls strip */}
         <div className="flame-toolbar">
           <div className="flame-toolbar-left">

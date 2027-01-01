@@ -25,6 +25,11 @@ All visual tokens live in `dashboard/src/styles/tokens.css`:
 2. **Top functions** (`2`): Sortable table with self % and cumulative % inline bars, category filter chips, search integration, and click-to-jump into the flamegraph.
 3. **Blockers** (`3`): Summary stat tiles (count, max, mean, p95, skipped), inline SVG timeline strip chart with a 20 ms threshold line, severity coloring (`moderate`, `elevated`, `critical`), sortable duration bars, and linked row/dot selection.
 4. **Compare** (`4`): Real Day 16 diff viewer backed by `day16-diff.json` (`self`) and `day16-diff-cumulative.json` (`cumulative`). Includes a diverging horizontal bar chart of top share-point shifts, status filter chips, and the relative-share caveat from `docs/snapshot-diff.md`.
+5. **Live stream** (sidebar **Live stream** button): Connects to `python -m profiler.server` over `ws://127.0.0.1:8765/ws` (editable). Incoming snapshots are buffered and applied on a fixed refresh cycle (`2.0 s` default, or `hello.interval_s` from the server) with at most one render per cycle. Includes:
+   - **Controls**: **Pause / Resume** (freezes displayed view while buffering; Resume applies latest immediately), **Refresh now**, **Connect / Disconnect**.
+   - **Indicators**: `next refresh in Ns` countdown and `last updated Ns ago` 1-second ticker.
+   - **Connection states**: `disconnected`, `connecting`, `live`, `stale` (no snapshot for `> 2.5x` interval), `reconnecting` (exponential backoff: `1s, 2s, 4s, max 15s`, max `8` attempts, then `gave up - click Connect`), `ended`, and `error`. Keeps the last known snapshot and matching sample counter across failed reconnects/stale states. Manual Disconnect cancels reconnect. Server restarts sending a new `hello` cleanly reset sequence tracking.
+   - **Live filters**: Search query persists across refreshes (with match count), **Min share** dropdown (`0%`, `≥ 0.5%`, `≥ 1%`, `≥ 2%`, `≥ 5%`, `≥ 10%`), and **Hide framework frames** toggle reusing `classifyFrame`. Selection and zoom survive refreshes when the frame still exists, and display a `frame no longer present` notice if it disappears.
 
 ## Bundled Real Samples (`dashboard/public/samples/`)
 

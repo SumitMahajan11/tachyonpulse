@@ -35,7 +35,7 @@ The server **never** sends any frame before `hello`.
 
 ### 2. `snapshot` (periodic, every `interval_s`)
 
-Contains **cumulative** folded stack counts since sampling started. If a client connects after snapshots have already been produced, the latest cached snapshot is sent immediately after `hello`.
+Contains **cumulative** folded stack counts since sampling started. Default `--interval` is `2.0` seconds (configurable between `0.5` and `10.0` seconds). If a client connects after snapshots have already been produced, the latest cached snapshot is sent immediately after `hello`.
 
 ```json
 {
