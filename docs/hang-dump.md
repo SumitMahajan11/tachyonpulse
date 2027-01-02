@@ -17,7 +17,7 @@ TachyonPulse's streaming server (`python -m profiler.server`) includes a read-on
 
 ## Real Example Excerpt (captured 2027-01-01 on Python 3.15.3)
 
-Captured during `GET /hang?duration_ms=6000` while `/health` timed out:
+Captured during `GET /hang?duration_ms=6000` while `/health` timed out (run with `--health-failures 2` overriding the default of `3` so the 6-second hang triggered within the capture window; `DEFAULT_HEALTH_FAILURES = 3` in `profiler/dump.py`):
 
 ```text
 TachyonPulse Hung-Process Dump

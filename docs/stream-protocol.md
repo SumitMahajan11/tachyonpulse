@@ -56,6 +56,7 @@ Contains **cumulative** folded stack counts since sampling started. Default `--i
 - When the number of distinct stacks exceeds `--max-stacks`, only the top `--max-stacks` entries are included and two additional fields are set:
   - `"truncated": true`
   - `"dropped_samples": <integer count of omitted samples>`
+- The server protocol does **not** use `_omitted_stacks` or any underscore-prefixed JSON keys (verified across `profiler/server.py` and all committed `.json`/`.jsonl` fixtures).
 
 ### 3. `ping` (heartbeat every 10 s)
 
@@ -100,7 +101,9 @@ Sent when `profiler.server` is started with `--detect-blockers` and the injected
 
 ### 6. `hung_dump` (additive, Day 19)
 
-Sent once per hang episode when `--health-url` fails `--health-failures` consecutive times (with per-request `--health-timeout`) while the target PID is still alive. Re-arms only after a subsequent healthy response.
+Sent once per hang episode when `--health-url` fails `--health-failures` consecutive times (default: `3`, with per-request `--health-timeout`) while the target PID is still alive. Re-arms only after a subsequent healthy response.
+
+> **Fixture note:** The example below and `dashboard/public/samples/day19-alerts-sample.jsonl` show `"consecutive_failures": 2` because that real capture overrode the default by passing `--health-failures 2` so `GET /hang?duration_ms=6000` triggered a dump within the capture window (the server default remains `3`, see `DEFAULT_HEALTH_FAILURES = 3` in `profiler/dump.py`).
 
 ```json
 {
@@ -138,4 +141,4 @@ Sent if the one-shot hang dump fails (does not retry in a loop during the same h
 
 ## Backpressure & Client Isolation
 
-Each connected client has a bounded outbound queue (`maxsize=8`). If a client cannot drain messages fast enough, it is dropped and closed with code `1008` (`slow client: outbound queue full`) so it never blocks sampling or other clients.
+Each connected client has a bounded outbound queue (`DEFAULT_CLIENT_QUEUE_SIZE = 32` in `profiler/server.py`). If a client cannot drain messages fast enough, it is dropped and closed with code `1008` (`slow client: outbound queue full`) so it never blocks sampling or other clients.
